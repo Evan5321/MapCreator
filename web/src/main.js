@@ -9,6 +9,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { getAnnotation } from './api.js';
 import { createEditor } from './editor.js';
 import { bandForZoom, initMap } from './map.js';
+import { createSearch } from './search.js';
 import { createShell } from './shell.js';
 import { bindShortcuts } from './shortcuts.js';
 import { hideDetail, renderDetail, renderDetailError } from './ui.js';
@@ -82,6 +83,17 @@ async function bootstrap() {
       map,
       onSelect: (id) => select(id),
       onKindVisibility: (kind, visible) => labels.setKindVisible(kind, visible),
+    });
+
+    const searchBox = createSearch({
+      onPick: (item) => {
+        const current = map.getZoom();
+        const minZoom = typeof item.min_zoom === 'number' ? item.min_zoom : current;
+        const maxZoom = typeof item.max_zoom === 'number' ? item.max_zoom : current;
+        const zoom = Math.max(minZoom, Math.min(current, Math.max(minZoom, maxZoom)));
+        map.flyTo({ center: [item.lon, item.lat], zoom, duration: 700 });
+        void select(item.id);
+      },
     });
 
     app.band = bandForZoom(map.getZoom(), world.bands);
@@ -293,6 +305,7 @@ async function bootstrap() {
     // 测试探针：编辑器状态与导出内容（E2E 断言用）。
     app.editorProbe = () => editor.probe();
     app.exportPayload = () => editor.exportPayload();
+    app.searchProbe = () => searchBox.probe();
     sync();
 
     const initialSelection = initial?.params.get('sel');

@@ -249,13 +249,21 @@ def serve(
     dev: bool = typer.Option(False, "--dev"),
     enable_edit: bool = typer.Option(False, "--enable-edit"),
     enable_sql: bool = typer.Option(False, "--enable-sql"),
+    db: Path | None = typer.Option(None, "--db", help="标注库路径（默认 world/annotations.db）。"),
 ) -> None:
     """启动本地应用（默认 http://127.0.0.1:8765）。"""
     from .server import app as server_app
 
     typer.echo(f"MapCreator → http://{host}:{port}")
     try:
-        server_app.run(host, port, dev=dev, enable_edit=enable_edit, enable_sql=enable_sql)
+        server_app.run(
+            host,
+            port,
+            dev=dev,
+            enable_edit=enable_edit,
+            enable_sql=enable_sql,
+            db_path=db,
+        )
     except MapCreatorError as exc:
         typer.secho(json.dumps(exc.to_dict(), ensure_ascii=False), fg="red", err=True)
         raise typer.Exit(code=exit_code_for(exc)) from exc
@@ -284,11 +292,33 @@ def screenshot(
 
 @app.command()
 def query(
-    sql: str = typer.Option(..., "--sql"),
+    sql: str = typer.Option(..., "--sql", help="只允许单条 SELECT/WITH。"),
+    db: Path = typer.Option(Path("world/annotations.db"), "--db", help="标注库路径。"),
+    limit: int = typer.Option(100, "--limit", help="最大返回行数（1..1000）。"),
     json_output: bool = typer.Option(False, "--json"),
 ) -> None:
     """只读 SQL 查询（仅 SELECT/WITH）。"""
-    todo("query", "只读 SQL", "TASK-0008", json_output)
+    from .db import repo
+
+    started = time.perf_counter()
+    try:
+        result = repo.run_readonly_sql(db, sql, limit=limit)
+    except MapCreatorError as exc:
+        finish(
+            "query",
+            as_json=json_output,
+            started=started,
+            errors=[exc.to_dict()],
+            exit_code=exit_code_for(exc),
+        )
+    if not json_output:
+        columns = result["columns"]
+        typer.echo(" | ".join(str(name) for name in columns))
+        for row in result["items"]:
+            typer.echo(" | ".join(str(row[name]) for name in columns))
+        if result["truncated"]:
+            typer.secho(f"（已截断到 {limit} 行）", err=True)
+    finish("query", as_json=json_output, started=started, extra=result)
 
 
 @app.command()

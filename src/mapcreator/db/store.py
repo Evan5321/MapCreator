@@ -92,6 +92,8 @@ def search(
             "rank": row["rank"],
             "lon": row["lon"],
             "lat": row["lat"],
+            "min_zoom": row["min_zoom"],
+            "max_zoom": row["max_zoom"],
             "name": row["name"],
             "lang": row["name_lang"],
         }
@@ -103,7 +105,8 @@ def _search_fts(
     conn: sqlite3.Connection, text: str, *, lang: str | None, limit: int
 ) -> list[sqlite3.Row]:
     return conn.execute(
-        """SELECT v.id, v.kind, v.rank, v.lon, v.lat, v.name, v.name_lang
+        """SELECT v.id, v.kind, v.rank, v.lon, v.lat, v.min_zoom, v.max_zoom,
+                  v.name, v.name_lang
            FROM annotation_fts
            JOIN annotation_v v ON v.fid = annotation_fts.rowid
            WHERE annotation_fts MATCH ?
@@ -120,7 +123,8 @@ def _search_like(
 ) -> list[sqlite3.Row]:
     pattern = f"%{_like_escape(text)}%"
     return conn.execute(
-        """SELECT v.id, v.kind, v.rank, v.lon, v.lat, v.name, v.name_lang
+        """SELECT v.id, v.kind, v.rank, v.lon, v.lat, v.min_zoom, v.max_zoom,
+                  v.name, v.name_lang
            FROM annotation_v v
            WHERE v.deleted_at IS NULL
              AND (v.name LIKE ? ESCAPE '\\' OR v.search_text LIKE ? ESCAPE '\\')

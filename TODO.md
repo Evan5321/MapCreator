@@ -10,7 +10,7 @@
 |---|---|---|---|
 | **M0 骨架与契约** | 仓库结构、CLI 骨架、config、schema、mini-world、`doctor`/`check`、Web 构建 | `doctor` 全绿；`check` 通过；`serve` 显示可缩放样例 | `[~]` |
 | **M1 浏览与分级标注** | 构建合并视图、MapLibre 页面、缩放带、点/线标注、碰撞、点选详情、URL 状态 | z0→z17 正常；标注按规则出现/消失；无控制台错误 | `[x]` |
-| **M2 搜索与 SQL** | FTS5/RTree、搜索 API/UI、只读 SQL、导入导出、dump/restore | 中/英/别名可搜（含 2 字词）；dump 往返一致 | `[ ]` |
+| **M2 搜索与 SQL** | FTS5/RTree、搜索 API/UI、只读 SQL、导入导出、dump/restore | 中/英/别名可搜（含 2 字词）；dump 往返一致 | `[x]` |
 | **M3 编辑器** | Terra Draw 点/线/面、属性表单、保存校验、撤销/重做、软删除 | 三类几何可增删改；非法输入被拒；刷新可见 | `[ ]` |
 | **M4 交通与运维** | relation、地铁/公交线路与有序站点、QGIS 往返、批量导入、审计日志 | 5 站线路可渲染；往返不丢字段 | `[ ]` |
 | **M5 性能与分发** | 分片优化、简化、可选 PMTiles、性能基准、打包说明 | 性能预算达标；文档完整 | `[ ]` |
@@ -112,12 +112,19 @@
 
 ## M2 搜索与 SQL
 
-### `[ ]` TASK-0008 搜索
+### `[x]` TASK-0008 搜索
 
-- **Scope**：`/api/search`、搜索 UI、flyTo+高亮、`/api/query`（`--enable-sql`）。
-- **Acceptance**：中/英/别名/2 字词可搜；p95 ≤ 100 ms；只读 SQL 拒绝非 SELECT；非法 SQL 有明确错误。
+- **Scope**：`/api/search`、搜索 UI、flyTo+高亮、`/api/query`（`--enable-sql`）、CLI `query`。
+- **Acceptance**：
+  - [x] 中/英/别名/2 字词可搜（2 字走 LIKE、≥3 字走 FTS trigram，D-017）。
+  - [x] 搜索 p95 ≤ 100 ms（实测 HTTP p95 50.69 ms、p50 39.74 ms，200 次，107 条标注；另有 3000 条库的 pytest 断言）。
+  - [x] 只读 SQL 拒绝非 SELECT/WITH、多语句与 `ATTACH`/`PRAGMA` 等；只读 URI + `query_only` 双保险。
+  - [x] 非法 SQL 返回 `SQL_FORBIDDEN` / `SQL_MULTI_STATEMENT` / `SQL_INVALID`，未开启时 404。
+  - [x] 前端：顶栏搜索框、结果下拉、键盘 ↑↓/Enter/Esc、点击结果 flyTo + 选中高亮；1280×720 无溢出。
+  - [x] `serve --db` 可指定标注库（演示世界验证用；默认仍为 `world/annotations.db`）。
+- **Evidence**：`tests/unit/test_readonly_sql.py` 16 项、`tests/unit/test_search_perf.py` 2 项、`tests/integration/test_server.py` 新增 5 项；Playwright `var/tmp/search_e2e.py` 17 项全通过、console/page 错误 `[]`；截图 `var/screenshots/search-1280.png`。
 - **Deps**：TASK-0007
-- **分支**：**不在 `feat/civ-atlas-ui` 做**（该分支只做 UI）。
+- **已知限制**：默认 `world/annotations.json` 仍有 `anno.metro_line.blue → geo.metro.blue` 缺失几何，`build` 会拒绝；演示世界用 `worlds/metro`。
 
 ## M3 浏览/编辑界面
 
@@ -160,6 +167,31 @@
 - **Deps（B/C）**：TASK-0008
 - **方案**：[`docs/CIV_ATLAS_UI_PORT.md`](docs/CIV_ATLAS_UI_PORT.md)、[`docs/EDITOR.md`](docs/EDITOR.md)
 
+### `[x]` TASK-0015 点位图标与语义配色（仿电子地图）
+
+- **Goal**：让地图上的点/线/面不再是单色圆点，而是像真实电子地图那样——山体深绿、水体浅蓝、建筑群浅蓝灰、道路浅黄、各类 POI 用带底色的圆形图标（商场、政务、学校、医院、公园、车站等）。
+- **Scope**：
+  - `config/palette.toml`：新增面状/线状语义色与 POI 图标底色（参考图语义：山体/森林深绿、公园浅绿、水体浅蓝、居住/建筑群浅蓝灰、主干道浅黄、次干道白；POI 底色 商业紫 / 政务红 / 教育蓝 / 医疗红 / 公园绿 / 交通灰蓝），按深色底图提升明度与对比。
+  - `config/kinds.toml`：补全所有 point kind 的 `icon`（当前 `continent`/`ocean`/`sea`/`island`/`mountain_range`/`forest`/`country`/`region`/`village`/`district` 缺图标）；新增 `government` kind（政务机构，商场继续复用 `market`）。
+  - 数据契约：`docs/DATA_SPEC.md` §8 与 `schemas/kinds/` 同步新增 `government`；`kinds.toml` 的 `attrs_schema` 指向 `_empty.schema.json`。
+  - 图标资源：`assets/icons/*.svg`（Maki CC0，引入时补 `width`/`height`），Vite 以 `public/` 方式拷贝到 `dist/icons`。
+  - 渲染：复用现有 DOM 标签层（[labels.js](../web/src/labels.js)）在名称前渲染图标并跟随碰撞剔除；WebGL 点层保留为可关闭的底点，不新增 sprite 构建与运行时依赖。
+  - 左栏图例与搜索结果色点、详情面板色块同步读取同一 palette，不硬编码。
+- **Out of scope**：不换整体明/暗主题（保持深色底，给图标加描边/halo 适配）；不改编辑器绘制交互；不引入字体图标（继续遵守 ADR-021 无 glyph）；不新增 MapLibre symbol/sprite 图层。
+- **Acceptance**：
+  - [x] 所有 point kind 都有可渲染的图标（21 个去重图标覆盖 25 个 point kind）；配置层新增 `KIND_ICON_MISSING`，point 类缺 icon 直接报错。
+  - [x] 面状/线状图层颜色全部来自 `palette.toml`；山体、陆地、水体、道路在样式与 pytest 中按新配色断言。演示数据没有 road / park 几何，道路与公园仅做配置与样式校验，未做视觉验证。
+  - [x] 商场（market，紫 `#a678f0`）、政府机构（government，红 `#e0525a`）已写入 palette 与 `/api/world`；演示世界无这两类标注，改用 station 图标验证了「彩色圆底 + 白色符号」渲染机制。
+  - [x] 图例、列表、搜索结果、详情面板颜色与地图同源（均由 `/api/world` 的 kind 颜色驱动）。
+  - [x] `npm run check`（20 files）、`npm run build`（22 modules）、`python -m pytest`（73 passed, 1 skipped）通过。
+  - [x] 截图 1280×720 与 2× 局部放大图已人工核对；Maki 8.2.0（CC0-1.0）已登记 `docs/DEPENDENCIES.md` 与 `assets/ATTRIBUTION.md`。
+- **Evidence**（2026-11-30）：`assets/icons/*.svg` 21 个（目录哈希 `403bf33c…534919`）；Playwright `var/tmp/icons_e2e.py` 9 项全通过，无 console/page 错误；截图 `var/screenshots/icons-terrain-1280.png`（全城配色）、`icons-zoom.png`（2× 图标细节）。
+- **Deps**：TASK-0006（样式生成）、TASK-0013（图例/列表）、TASK-0008（搜索结果色点）
+- **已确认（2026-11-30）**：
+  1. 图标集：**Maki（CC0）**，版本 8.2.0。
+  2. kind：**新增 `government`**；商场复用 `market`。
+  3. 配色：**保留语义、按深色底图调亮**（不照搬浅色值，不切浅色主题）。
+
 ## M4 交通与运维
 
 ### `[ ]` TASK-0010 relation 与 QGIS 往返
@@ -190,13 +222,14 @@
 |---|---|---|---|
 | `[ ]` 静态导出 | 是否含搜索、目标包体 | M5 之后 | 需要人类确认（§18.2 #1） |
 | `[ ]` 真实世界内容 | 地名、密度、首批地区 | M1 之后 | 需要人类提供数据或生成规则 |
-| `[ ]` 图标集选型 | 视觉规格、许可证 | 不阻塞 | 先用 Maki 风格占位 |
+| `[x]` 图标集选型 | 视觉规格、许可证 | — | 已确认 **Maki（CC0）**，由 TASK-0015 落地 |
+| `[x]` 新增 kind（government） | 参考图有政府机构，现有 27 kind 未覆盖 | — | 已确认新增 `government`；商场复用 `market`；由 TASK-0015 同步 `DATA_SPEC`/schema |
 | `[ ]` 撤销历史持久化 | 是否跨会话保留 | M3 | 先只做会话内 |
 | `[ ]` 多世界 | 是否支持切换 `world/` | 不阻塞 | 先假定单世界；`worlds/metro` 只是演示数据集，未开启多世界 |
 
 ## 与 v0.2 契约的编号映射
 
-`DEVELOPMENT_PREP.md` §12.2 列了 10 个任务（0001–0010），这里拆成 13 个：把"详情与 URL 状态"从原 TASK-0006 中独立、把"性能优化"从原 M5 中独立，并新增 civ-atlas 浏览外壳（编辑器仍在原编号 TASK-0009 内）。对应关系：
+`DEVELOPMENT_PREP.md` §12.2 列了 10 个任务（0001–0010），这里拆分为 0011–0015：把“详情与 URL 状态”从原 TASK-0006 中独立、把“性能优化”从原 M5 中独立，并新增 civ-atlas 浏览外壳（TASK-0013）与点位图标/语义配色（TASK-0015）。**TASK-0014 预留给编辑落库阶段 B 的临时测试库**（见 `.gitignore` 注释），暂不单列任务。对应关系：
 
 | 原编号 | 本文件 |
 |---|---|
@@ -212,6 +245,8 @@
 | 0010 QGIS 往返 + 文档收尾 | TASK-0010 |
 | （新增）性能优化 | TASK-0012 |
 | （新增）civ-atlas 浏览外壳 | TASK-0013 |
+| （预留）编辑临时测试库 | TASK-0014（暂不单列） |
+| （新增）点位图标与语义配色 | TASK-0015 |
 
 ## 维护规则
 

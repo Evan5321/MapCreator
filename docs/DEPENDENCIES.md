@@ -48,7 +48,7 @@
 
 | 资产 | 版本/提交 | 来源 | 许可证 | 哈希 | 文件 |
 |---|---|---|---|---|---|
-| _（暂无）_ | | | | | |
+| Maki 图标 | 8.2.0 | https://github.com/mapbox/maki | CC0-1.0 | `403bf33c…534919`（见 `assets/ATTRIBUTION.md`） | `assets/icons/*.svg`（21 个） |
 
 ## 6. 变更流程
 

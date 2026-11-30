@@ -20,7 +20,10 @@
 
 /**
  * @param {import('maplibre-gl').Map} map
- * @param {{ typography: Record<string, number[]>, kinds: Record<string, { color?: string }> }} world
+ * @param {{
+ *   typography: Record<string, number[]>,
+ *   kinds: Record<string, { color?: string, icon?: string | null }>,
+ * }} world
  * @param {(band: string) => Promise<{ features: LabelFeature[] }>} loadBand
  * @param {{ onSelect?: (id: string) => void, getSelectedId?: () => string | null }} [options]
  */
@@ -65,7 +68,10 @@ export function createLabelLayer(map, world, loadBand, options = {}) {
       if (feature.properties.kind && hiddenKinds.has(feature.properties.kind)) continue;
       const size = sizeFor(feature.properties.rank ?? 3, zoom);
       const point = map.project(feature.geometry.coordinates);
-      const w = text.length * size * 0.95 + 8;
+      const icon = feature.properties.kind
+        ? (world.kinds[feature.properties.kind]?.icon ?? null)
+        : null;
+      const w = text.length * size * 0.95 + 8 + (icon ? size + 4 : 0);
       const h = size + 6;
       const rect = { x: point.x - w / 2, y: point.y - h / 2, w, h };
       if (rect.x < 4 || rect.y < 4 || rect.x + w > width - 4 || rect.y + h > height - 4) continue;
@@ -75,6 +81,7 @@ export function createLabelLayer(map, world, loadBand, options = {}) {
         text,
         rect,
         size,
+        icon,
         kind: feature.properties.kind,
         id: feature.id === undefined ? null : String(feature.id),
       });
@@ -98,14 +105,24 @@ export function createLabelLayer(map, world, loadBand, options = {}) {
     }
 
     host.replaceChildren(
-      ...kept.map(({ text, rect, size, kind, id }) => {
+      ...kept.map(({ text, rect, size, kind, id, icon }) => {
         const element = document.createElement('span');
         element.className = 'label';
-        element.textContent = text;
         element.style.left = `${rect.x + rect.w / 2}px`;
         element.style.top = `${rect.y + rect.h / 2}px`;
         element.style.fontSize = `${size}px`;
         if (kind && world.kinds[kind]?.color) element.style.color = world.kinds[kind].color;
+        if (icon) {
+          const badge = document.createElement('span');
+          badge.className = 'label-icon';
+          badge.style.setProperty('--icon-url', `url("/icons/${icon}.svg")`);
+          badge.style.setProperty('--kind-color', world.kinds[kind ?? '']?.color ?? '#8fa6bf');
+          element.appendChild(badge);
+        }
+        const labelText = document.createElement('span');
+        labelText.className = 'label-text';
+        labelText.textContent = text;
+        element.appendChild(labelText);
         if (id && id === selectedId) element.classList.add('is-selected');
         if (id && options.onSelect) {
           element.classList.add('is-clickable');

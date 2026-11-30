@@ -228,6 +228,13 @@ def load_config(root: Path | None = None) -> AppConfig:
                 path=kinds_path,
                 remediation='在 palette.toml 增加对应 ["label.<name>"] 条目，或改用已有 token',
             )
+        if kind.label_mode == "point" and not kind.icon:
+            raise ConfigurationError(
+                code="KIND_ICON_MISSING",
+                message=f"kinds.toml:kinds.{name}: point 类 kind 必须声明 icon",
+                path=kinds_path,
+                remediation="补上 icon（对应 assets/icons/<icon>.svg），或改为 line/none 标签模式",
+            )
         if kind.attrs_schema is not None and not (base / kind.attrs_schema).is_file():
             raise ConfigurationError(
                 code="KIND_ATTRS_SCHEMA_MISSING",

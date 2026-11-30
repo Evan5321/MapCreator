@@ -1,11 +1,19 @@
 # 项目状态（STATUS）
 
-- **当前分支**：`feat/civ-atlas-ui` 只做 **UI 界面**（浏览界面 + 编辑界面）；不写 TASK-0008 搜索/只读 SQL，也不写任何后端写端点
-- **当前里程碑**：M1 完成（TASK-0003 ~ TASK-0007），TASK-0013 浏览外壳与 TASK-0009 阶段 A（纯前端编辑器）已完成；下一步 TASK-0008（另分支），编辑落库阶段 B/C 留后续分支
-- **最近更新**：2026-11-23
+- **当前分支**：`feat/task-0008-search`（M2 搜索与只读 SQL）；已合并的 `feat/civ-atlas-ui` 只做 UI
+- **当前里程碑**：M1、M2 完成（TASK-0003 ~ TASK-0008）；TASK-0013 浏览外壳、TASK-0009 阶段 A 与 TASK-0015 图标/配色已完成；下一步编辑落库阶段 B/C
+- **最近更新**：2026-11-30
 - **维护规则**：每完成一个任务更新本文件；只写事实与证据，不写计划口号（计划在 `TODO.md`）。
 
 ## 已完成
+
+- **TASK-0015 点位图标与语义配色（2026-11-30，已验收）**：
+  - 图标：引入 Maki 8.2.0（CC0-1.0）21 个 SVG 到 `assets/icons/`；[vite.config.js](../web/vite.config.js) 以 `publicDir=../assets` 拷贝到 `dist/icons`。
+  - 配置：[palette.toml](../config/palette.toml) 重调深色底语义色（陆地 `#2b3a2c`、水体 `#2f6f9e`、公园 `#4a7c4f`、山体 `#2e5138`、道路 `#d9c78f`），新增 `label.commerce`（紫）与 `label.government`（红）；[kinds.toml](../config/kinds.toml) 补全 10 个缺失 icon、`station→rail-metro`、`temple→place-of-worship`、`market→label.commerce`，并新增 `government`（town-hall，rank 4，z12–17）。
+  - 校验：[config.py](../src/mapcreator/config.py) 新增 `KIND_ICON_MISSING`：point 类 kind 必须声明 icon。
+  - 前端：[labels.js](../web/src/labels.js) 在标签前渲染「彩色圆底 + 白色 SVG 掩码符号」，宽度参与碰撞计算；[style.css](../web/src/style.css) 的 `.label-icon` 用 `--kind-color`/`--icon-url` 着色；编辑态与点层开关行为不变。
+  - 契约：[DATA_SPEC.md](DATA_SPEC.md) §8 更新为 28 个 kind 并注明 Maki 来源；`assets/ATTRIBUTION.md`、`DEPENDENCIES.md` 已登记版本/许可证/哈希。
+  - 已知缺口：演示数据没有 road / park / landuse 几何，道路、公园与「建筑群浅蓝灰」只有配置与样式，未做视觉验证。
 
 - 开发契约 `DEVELOPMENT_PREP.md` 定稿 v0.2（§18 十问确认，D-013–D-021 入档）。
 - 文档拆分：`AGENTS.md`、`CLAUDE.md`、`README.md`、`TODO.md`、`docs/*.md`（8 份）。
@@ -78,6 +86,14 @@
   - [shell.js](../web/src/shell.js)、[main.js](../web/src/main.js) 与 [index.html](../web/index.html) 接入浏览/编辑模式切换、导出按钮和测试探针；编辑态左栏顺序为工具 → 属性 → 图层 → 标注列表 → 世界信息，右侧详情保持只读。
   - 导出 `annotations.json` 与 `geometry.geojson`；点标注遵守 D-015（仅 lon/lat、无 geometry_id），线/面标注关联 `geo.*`，几何 properties 仅含 kind。既有服务端标注可生成同 ID 的可编辑内存副本，不写后端。
   - 刷新后草稿清空；属性、绘制、拖拽历史可撤销/重做；同绘制模式要素间顶点吸附通过运行时断言。
+- **TASK-0008 搜索与只读 SQL（2026-11-30，已验收）**：
+  - 后端：[db/query.py](../src/mapcreator/db/query.py) 新增只读 SQL（`SELECT`/`WITH` 白名单、拒绝多语句与 `ATTACH`/`PRAGMA`/`VACUUM`/`REINDEX`、只读 URI + `query_only`、2 s 超时、1000 行上限），经 [db/repo.py](../src/mapcreator/db/repo.py) 唯一入口导出。
+  - [server/routes.py](../src/mapcreator/server/routes.py)：`GET /api/search?q=&lang=&limit=`（返回 `{items,total}`，回填 kind 默认 zoom 与颜色）；`POST /api/query`（`--enable-sql` 时可用，未开启返回 404）。DB 会话抽成 `_db_session`，缺库/坏库统一 503。
+  - [db/store.py](../src/mapcreator/db/store.py)：搜索结果增加 `min_zoom`/`max_zoom`。
+  - CLI：[cli.py](../src/mapcreator/cli.py) 实装 `query --sql --db --limit`；`serve` 新增 `--db`（默认仍是 `world/annotations.db`）。
+  - 前端：新增 [search.js](../web/src/search.js)（250 ms 防抖、结果下拉、↑↓/Enter/Esc、请求竞态保护）；[index.html](../web/index.html) 顶栏搜索框；[main.js](../web/src/main.js) 接入 `flyTo` + 既有选中高亮，暴露 `window.__app.searchProbe()`；[style.css](../web/src/style.css) 搜索样式。
+  - 修复：Chromium 对 `type="search"` 在 Escape 时原生清空 value，导致旧结果残留；Escape 改为 `reset()` 并 `preventDefault`。
+  - 已知限制：默认 `world/annotations.json` 的 `anno.metro_line.blue` 仍引用缺失的 `geo.metro.blue`，`build` 因此拒绝重建默认 world；浏览器验收使用 `worlds/metro`（`serve --db worlds/metro/annotations.db`），未改真源。
 - **演示世界 `worlds/metro`（2026-11-22，数据集，非产品功能）**：
   - 按用户提供的地铁示意图构造；16 条线路（含 `有軌快車`）、52 个具名站 + 38 个空白椭圆占位站（`label_mode="none"`）、`airport`/`port` 各 1，共 18 个几何 / 107 条标注。
   - 目录结构与 `tests/fixtures/mini-world` 同构：`world.json`、`annotations.json`、`annotations.sql`（逻辑 dump，107 行）、`geometry/*.geojson`；已纳入 git，`annotations.db` 与 `annotations.export.json` 由 `.gitignore` 排除。
@@ -92,10 +108,11 @@
 |---|---|---|
 | 未做 | `#sel=` 的 Playwright E2E 断言（`window.__app.selectedId` 已就绪） | 目前靠手工浏览器验证，属 TASK-0011 |
 | 未复测 | 浏览外壳的 `Ctrl+\` 收起、单个 kind 开关、`重置视图` 按钮、跨带列表刷新 | 均为纯前端行为，代码已就位；需要在真实浏览器手工点一遍 |
-| 未做 | `check --full` / `screenshot` / `query` / `openapi` / `format` 仍为占位 | 返回 `NOT_IMPLEMENTED`（退出码 4），属 TASK-0008/0010/0011 |
+| 未做 | 建筑群 / landuse 图层（参考图的浅蓝灰居住区） | 现有几何只有 land/water/terrain/river/transit，没有 building/landuse 数据；palette 已预留语义，但未加图层 |
+| 未做 | `check --full` / `screenshot` / `openapi` / `format` 仍为占位 | 返回 `NOT_IMPLEMENTED`（退出码 4），属 TASK-0010/0011 |
 | 未执行 | 编辑器导出文件的真实 `annotations import` SQLite 写库导入 | 导入共用的 `load_export` 已通过 3 条标注校验；真实写库需由人类终端执行 |
 | 未做 | 每带几何裁剪与 source 卸载（当前几何为单一 `unified.geojson`） | 大数据量时的载荷/内存优化，属 TASK-0012 |
-| 未做 | CLI `serve` 无 `--db`/`--root` 参数（`create_app` 支持 `db_path` 注入） | 演示世界 `worlds/metro` 的站点详情 404，只能用默认 `world/annotations.db` |
+| 未做 | CLI `serve` 无 `--root` 参数（`--db` 已支持） | 演示世界需手动 `build --root worlds/metro` 后才与 `--db` 一致 |
 | 未做 | 真实世界内容（`world/` 几何为空） | 真实 `build` 仅含 8 条标注点，暂无几何要素 |
 | 未核对 | `docs/ENVIRONMENT.md` 的许可证为初判 | 需人工逐项核对许可证文本 |
 
@@ -112,13 +129,21 @@
 
 ## 下一步
 
-1. **提交**：由人类审阅并提交 TASK-0013、演示世界与 TASK-0009 阶段 A 改动；`build/`、`web/dist/`、DB、截图和 `var/` 证据不入库。
-2. **后续分支**：TASK-0008 搜索与只读 SQL（当前分支不做）。
+1. **提交**：由人类审阅并提交 `feat/task-0008-search`（搜索、只读 SQL、`serve --db`）；`build/`、`web/dist/`、DB、截图和 `var/` 证据不入库。
+2. **修复数据**：默认 `world/annotations.json` 的 `anno.metro_line.blue → geo.metro.blue` 悬空引用（需人类确认补几何还是改引用，属改真源）。
 3. **后续分支**：TASK-0009 阶段 B/C（临时库写端点 → 正式库），届时由人类终端补跑真实导入/写库验收。
-4. **TASK-0011**：把 `var/tmp/editor_e2e*.py` 的断言固化为正式 Playwright E2E，并接入 `check --full`；**TASK-0012** 性能优化。
+4. **TASK-0011**：把 `var/tmp/*_e2e*.py` 的断言固化为正式 Playwright E2E，并接入 `check --full`；**TASK-0012** 性能优化。
 
 ## 最近证据
 
+- TASK-0015 门禁（2026-11-30）：`ruff check . --no-cache` 全通过；`ruff format --check .` 69 文件已格式化；`mypy src` 32 文件无问题；`pytest tests -q` → **73 passed, 1 skipped**；`npm run check` → 20 files、0 问题；`npm run build` → 22 modules。
+- TASK-0015 浏览器（Playwright，1280×720 @2x，`http://127.0.0.1:8768/`）：`var/tmp/icons_e2e.py` **9 项全通过**，console/page 错误 `[]`。覆盖：21 个 POI 图标渲染、`--kind-color` 与 `/api/world` 的 station 颜色 `#8fa6bf` 一致、`mask-image` 指向 `/icons/rail-metro.svg` 且无 404、7 种 kind 配色、21 个去重图标、标签 28 个。截图 `var/screenshots/icons-terrain-1280.png`、`icons-zoom.png`（2× 局部，已读：灰蓝圆底 + 白色列车符号）。
+- TASK-0015 构建：`build --root worlds/metro` → `build_version=0.1.0+16494c574238`；`/map/style.json` 读取到 `land-fill #2b3a2c`、`water-fill #2f6f9e`、`road #d9c78f`；`/icons/rail-metro.svg` 200。
+- TASK-0008 门禁（2026-11-30）：`ruff check . --no-cache` 全通过；`ruff format --check .` 68 文件已格式化；`mypy src` 32 文件无问题；`pytest tests -q` → **73 passed, 1 skipped**（跳过项为 TASK-0011 E2E 占位，warning 仅 FastAPI TestClient 第三方弃用）。
+- TASK-0008 前端：`npm run check` → 20 files、0 问题；`npm run build` → 22 modules（bundle 1,024.77 kB，Vite 仅提示 >500 kB）。
+- TASK-0008 延迟实测（`worlds/metro`，107 条标注，HTTP 200 次，`var/tmp/search_perf_http.py`）：p50 **39.74 ms**、p95 **50.69 ms**、max 199.26 ms（首次冷请求），预算 100 ms。另 `tests/unit/test_search_perf.py` 用 3000 条库断言 FTS 与 2 字 LIKE 的 p95 均 < 100 ms。
+- TASK-0008 浏览器（Playwright，1280×720，`http://127.0.0.1:8768/`）：`var/tmp/search_e2e.py` **17 项全通过**，console/page 错误 `[]`。覆盖：1 字 LIKE、≥3 字 FTS、别名/多语种、无结果提示、↑↓ 高亮、Enter 打开、Escape 关闭并清空、清空输入、点击结果选中 + 详情 + `flyTo`（center 11.8854/8.4980，zoom 11，band z10-12）、编辑态可用、顶栏无溢出且搜索框与按钮不重叠。截图 `var/screenshots/search-1280.png`、`search-after-1280.png`（已逐张查看）。
+- TASK-0008 CLI：`mapcreator query --sql "SELECT id FROM annotation WHERE deleted_at IS NULL ORDER BY id" --json` → 8 条、`truncated: false`、退出码 0；`--db worlds/metro/annotations.db` 查询名称样本正常。
 - PR #1 mypy 修复（2026-11-23）：CI 只发现 25 个源码文件并报 `mapcreator.build` 缺少类型，根因是 `.gitignore` 的无锚点 `build/` 误忽略了 `src/mapcreator/build/` 整个源码包。规则已收紧为根目录 `/build/` 与 `/build.old/`，6 个既有构建源码文件恢复为待提交；复核 Ruff 全通过、66 个文件格式正确、mypy 31 文件无问题。
 - PR #1 CI 修复（2026-11-23）：`pyproject.toml` 显式声明 Ruff `known-first-party=["mapcreator"]`，消除 Ubuntu 对导入分组的自动识别差异；`test_style.py` 同步为线路优先使用数据 `line_color`、缺失回退 metro 色的既定行为。本地 `ruff check . --no-cache`、`ruff format --check .`、mypy 31 文件、pytest 46 项全部通过。默认 world 的 `validate` 仍报 `anno.metro_line.blue` 引用了不存在的 `geo.metro.blue`；CI 此步为 `continue-on-error`，留待数据修复，不在本次 lint/测试修正中改真源。
 - TASK-0009 阶段 A 门禁（2026-11-23）：`npm run check` → 20 files、0 问题；`npm run build` → 21 modules、退出码 0（Vite 仅提示 bundle >500 kB）；Python `load_export(var/tmp/editor-export/annotations.json)` → 3 条标注全部通过，ID 为 `anno.city.harbor_point` / `anno.road.main_road` / `anno.park.green_park`，点 geometry_id=None，线/面关联对应几何。未执行真实 SQLite 写库导入。

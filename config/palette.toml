@@ -3,19 +3,19 @@
 
 [surface]
 background = "#0b1020"
-land = "#2f3b2a"
-land_border = "#4c5a42"
-water = "#16324f"
-water_border = "#1f4468"
-park = "#3c5430"
-terrain = "#4a4235"
+land = "#2b3a2c"
+land_border = "#40553f"
+water = "#2f6f9e"
+water_border = "#4a8fbd"
+park = "#4a7c4f"
+terrain = "#2e5138"
 
 [line]
-river = "#2f6f9e"
+river = "#4a8fbd"
 river_width_z7 = 1.0
 river_width_z12 = 3.0
-road_casing = "#1d1d1d"
-road = "#b9a37c"
+road_casing = "#161b26"
+road = "#d9c78f"
 road_width_z9 = 0.8
 road_width_z14 = 3.2
 rail_dash = "#d8d2c4"
@@ -30,20 +30,27 @@ halo = "#0b1020"
 halo_width = 1.4
 
 # 语义标签 token：kinds.toml 的 color_token 直接引用这些（带点号的键名，用引号包住）
+# 同时作为 POI 图标底托颜色（白色符号叠加），参考电子地图语义配色。
 ["label.nature"]
-color = "#cfd8b0"
+color = "#4caf6a"
 
 ["label.water"]
-color = "#9dc4e0"
+color = "#4aa3d8"
 
 ["label.political"]
-color = "#f2e7d0"
+color = "#d9a441"
 
 ["label.transit"]
-color = "#e6e6e6"
+color = "#8fa6bf"
 
 ["label.facility"]
-color = "#f0d9a8"
+color = "#e0b062"
+
+["label.commerce"]
+color = "#a678f0"
+
+["label.government"]
+color = "#e0525a"
 
 [poi]
 halo = "#0b1020"

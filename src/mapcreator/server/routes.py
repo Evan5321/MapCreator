@@ -1,13 +1,14 @@
 """API 端点（契约见 docs/ARCHITECTURE.md §6）。
 
-M0 只实现只读端点：`/api/health`、`/api/world`、`/api/data/{band}`、`/api/annotations/{id}`。
-搜索/编辑端点分别在 TASK-0008 与编辑里程碑实现。
+只读端点：`/api/health`、`/api/world`、`/api/data/{band}`、`/api/annotations/{id}`、
+`/api/search`；`/api/query` 仅在 `--enable-sql` 时注册。
 """
 
 from __future__ import annotations
 
 import sqlite3
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,7 @@ from .. import __version__
 from ..build import manifest as manifest_mod
 from ..config import AppConfig
 from ..db import repo
-from ..errors import MapCreatorError
+from ..errors import DataValidationError, MapCreatorError
 from ..models import Annotation
 
 
@@ -144,30 +145,61 @@ def register_routes(
             else None,
         }
 
-    def _load_annotation(annotation_id: str) -> Annotation:
-        if not db_path.is_file():
+    @app.get("/api/search")
+    def search_annotations(
+        q: str = "",
+        lang: str | None = None,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        """名称/别名/描述搜索：>=3 字符走 FTS trigram，1-2 字符回退 LIKE（D-017）。"""
+        text = q.strip()
+        if not text:
+            return {"items": [], "total": 0}
+        with _db_session(db_path) as conn:
+            try:
+                rows = repo.search(conn, text, lang=lang, limit=limit)
+            except DataValidationError as exc:
+                raise HTTPException(status_code=400, detail=exc.to_dict()) from exc
+        items = [_search_item(config, row) for row in rows]
+        return {"items": items, "total": len(items)}
+
+    @app.post("/api/query")
+    def readonly_query(payload: dict[str, Any]) -> dict[str, Any]:
+        """只读 SQL（仅 `--enable-sql`）：单条 SELECT/WITH，超时与行数受限。"""
+        if not enable_sql:
+            # 未开启时与其它未注册端点一致，返回 404 而不是暴露能力。
             raise HTTPException(
-                status_code=503,
+                status_code=404, detail={"code": "NOT_FOUND", "message": "Not Found"}
+            )
+        sql = payload.get("sql")
+        if not isinstance(sql, str):
+            raise HTTPException(
+                status_code=400,
                 detail={
-                    "code": "DB_MISSING",
-                    "message": f"标注库不存在：{db_path}",
-                    "path": str(db_path),
-                    "remediation": "先运行 `uv run mapcreator annotations import` 建库",
+                    "code": "SQL_INVALID",
+                    "message": "请求体需要字符串字段 sql",
+                    "remediation": '提交 {"sql": "SELECT ..."}',
+                },
+            )
+        limit = payload.get("limit", 100)
+        if not isinstance(limit, int) or isinstance(limit, bool):
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "LIMIT_INVALID",
+                    "message": "limit 必须是整数",
+                    "remediation": f"取值 1..{repo.MAX_ROWS}",
                 },
             )
         try:
-            with closing(repo.connect(db_path)) as conn:
-                annotation = repo.get_annotation(conn, annotation_id)
-        except sqlite3.Error as exc:
-            raise HTTPException(
-                status_code=503,
-                detail={
-                    "code": "DB_UNREADABLE",
-                    "message": f"标注库读取失败：{exc}",
-                    "path": str(db_path),
-                    "remediation": "检查数据库是否损坏；必要时从 world/annotations.sql 重建",
-                },
-            ) from exc
+            return repo.run_readonly_sql(db_path, sql, limit=limit)
+        except DataValidationError as exc:
+            status = 503 if exc.code == "DB_MISSING" else 400
+            raise HTTPException(status_code=status, detail=exc.to_dict()) from exc
+
+    def _load_annotation(annotation_id: str) -> Annotation:
+        with _db_session(db_path) as conn:
+            annotation = repo.get_annotation(conn, annotation_id)
         if annotation is None:
             raise HTTPException(
                 status_code=404,
@@ -179,6 +211,58 @@ def register_routes(
                 },
             )
         return annotation
+
+
+@contextmanager
+def _db_session(db_path: Path) -> Iterator[sqlite3.Connection]:
+    """打开只读库连接，统一映射 503 错误（缺失 / 损坏）。"""
+    if not db_path.is_file():
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "DB_MISSING",
+                "message": f"标注库不存在：{db_path}",
+                "path": str(db_path),
+                "remediation": "先运行 `uv run mapcreator annotations import` 建库",
+            },
+        )
+    try:
+        with closing(repo.connect(db_path)) as conn:
+            yield conn
+    except sqlite3.Error as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "DB_UNREADABLE",
+                "message": f"标注库读取失败：{exc}",
+                "path": str(db_path),
+                "remediation": "检查数据库是否损坏；必要时从 world/annotations.sql 重建",
+            },
+        ) from exc
+
+
+def _search_item(config: AppConfig, row: dict[str, Any]) -> dict[str, Any]:
+    """补上 kind 默认 zoom 与颜色（库里 NULL 时回填，不写库）。"""
+    kind = config.kinds.get(row["kind"])
+    min_zoom = row["min_zoom"]
+    max_zoom = row["max_zoom"]
+    if kind is not None:
+        if min_zoom is None:
+            min_zoom = kind.default_min_zoom
+        if max_zoom is None:
+            max_zoom = kind.default_max_zoom
+    return {
+        "id": row["id"],
+        "kind": row["kind"],
+        "rank": row["rank"],
+        "lon": row["lon"],
+        "lat": row["lat"],
+        "min_zoom": min_zoom,
+        "max_zoom": max_zoom,
+        "name": row["name"],
+        "lang": row["lang"],
+        "color": config.palette.label_tokens[kind.color_token].color if kind is not None else None,
+    }
 
 
 def _build_id(build_dir: Path) -> str | None:

@@ -10,7 +10,7 @@ import pytest
 from mapcreator.config import load_config
 from mapcreator.errors import ConfigurationError
 
-# docs/DATA_SPEC.md §8：首批 27 个 kind 的 (rank, min_zoom, max_zoom)
+# docs/DATA_SPEC.md §8：28 个 kind 的 (rank, min_zoom, max_zoom)
 DATA_SPEC_KINDS: dict[str, tuple[int, float, float]] = {
     "continent": (1, 0, 8),
     "ocean": (1, 0, 7),
@@ -39,6 +39,7 @@ DATA_SPEC_KINDS: dict[str, tuple[int, float, float]] = {
     "museum": (5, 13, 17),
     "temple": (5, 13, 17),
     "market": (5, 13, 17),
+    "government": (4, 12, 17),
 }
 
 
@@ -68,13 +69,15 @@ def test_loads_four_toml_and_matches_data_spec(repo_root: Path) -> None:
         ("z13-15", 13, 15),
         ("z16-17", 16, 17),
     ]
-    assert config.palette.surface.land == "#2f3b2a"
+    assert config.palette.surface.land == "#2b3a2c"
     assert set(config.palette.label_tokens) == {
         "label.nature",
         "label.water",
         "label.political",
         "label.transit",
         "label.facility",
+        "label.commerce",
+        "label.government",
     }
 
 
@@ -97,7 +100,7 @@ def test_invalid_kind_value_reports_field_path(repo_root: Path, tmp_path: Path) 
 def test_invalid_palette_color_reports_field_path(repo_root: Path, tmp_path: Path) -> None:
     root = _copy_repo_config(repo_root, tmp_path)
     path = root / "config" / "palette.toml"
-    text = path.read_text(encoding="utf-8").replace('land = "#2f3b2a"', 'land = "dark-green"')
+    text = path.read_text(encoding="utf-8").replace('land = "#2b3a2c"', 'land = "dark-green"')
     path.write_text(text, encoding="utf-8", newline="\n")
 
     with pytest.raises(ConfigurationError) as excinfo:
