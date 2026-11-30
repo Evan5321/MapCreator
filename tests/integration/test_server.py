@@ -130,3 +130,143 @@ def test_annotation_detail_without_db(tmp_path: Path) -> None:
     response = client.get("/api/annotations/anno.city.silverrun")
     assert response.status_code == 503
     assert response.json()["detail"]["code"] == "DB_MISSING"
+
+
+def _search_database(tmp_path: Path) -> Path:
+    path = tmp_path / "search.db"
+    conn = repo.connect(path, journal_mode="DELETE")
+    try:
+        repo.init_schema(conn, world_id="aetheria", default_lang="zh")
+        repo.upsert_annotation(
+            conn,
+            Annotation(
+                id="anno.city.silverrun",
+                kind="city",
+                lon=12.0,
+                lat=8.5,
+                rank=2,
+                names=[
+                    AnnotationName(lang="zh", name="银流城", is_primary=True),
+                    AnnotationName(lang="en", name="Silverrun"),
+                    AnnotationName(lang="en", name="Silvertown", role="alias"),
+                ],
+            ),
+        )
+        repo.upsert_annotation(
+            conn,
+            Annotation(
+                id="anno.city.emberhold",
+                kind="city",
+                lon=13.6,
+                lat=9.2,
+                rank=1,
+                names=[AnnotationName(lang="zh", name="烬堡", is_primary=True)],
+            ),
+        )
+    finally:
+        conn.close()
+    return path
+
+
+def test_search_endpoint(tmp_path: Path) -> None:
+    build, web = _layout(tmp_path)
+    client = TestClient(
+        create_app(build_dir=build, web_dist=web, db_path=_search_database(tmp_path))
+    )
+
+    # 2 字词走 LIKE
+    short = client.get("/api/search", params={"q": "银流"})
+    assert short.status_code == 200
+    assert [item["id"] for item in short.json()["items"]] == ["anno.city.silverrun"]
+    item = short.json()["items"][0]
+    assert item["name"] == "银流城"
+    assert item["min_zoom"] == 4.0 and item["max_zoom"] == 13.0
+    assert item["color"]
+
+    # 3 字以上走 FTS；英文与别名都能命中
+    assert client.get("/api/search", params={"q": "银流城"}).json()["total"] == 1
+    assert client.get("/api/search", params={"q": "Silver"}).json()["total"] == 1
+    assert client.get("/api/search", params={"q": "Silvertown"}).json()["total"] == 1
+
+    # 空查询返回空列表而不是全量
+    empty = client.get("/api/search", params={"q": "  "})
+    assert empty.status_code == 200
+    assert empty.json() == {"items": [], "total": 0}
+
+    # 语种过滤：烬堡只有中文名
+    assert client.get("/api/search", params={"q": "烬堡", "lang": "en"}).json()["total"] == 0
+    assert client.get("/api/search", params={"q": "烬堡", "lang": "zh"}).json()["total"] == 1
+
+    assert client.get("/api/search", params={"q": "银流", "limit": 0}).status_code == 400
+
+
+def test_search_without_db(tmp_path: Path) -> None:
+    build, web = _layout(tmp_path)
+    client = TestClient(create_app(build_dir=build, web_dist=web, db_path=tmp_path / "absent.db"))
+    response = client.get("/api/search", params={"q": "银流"})
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "DB_MISSING"
+
+
+def test_query_endpoint_disabled_by_default(tmp_path: Path) -> None:
+    build, web = _layout(tmp_path)
+    client = TestClient(create_app(build_dir=build, web_dist=web))
+    response = client.post("/api/query", json={"sql": "SELECT 1"})
+    assert response.status_code == 404
+
+
+def test_query_endpoint_readonly(tmp_path: Path) -> None:
+    build, web = _layout(tmp_path)
+    client = TestClient(
+        create_app(
+            build_dir=build,
+            web_dist=web,
+            db_path=_search_database(tmp_path),
+            enable_sql=True,
+        )
+    )
+
+    ok = client.post("/api/query", json={"sql": "SELECT id FROM annotation ORDER BY rank"})
+    assert ok.status_code == 200
+    body = ok.json()
+    assert body["columns"] == ["id"]
+    assert [row["id"] for row in body["items"]] == [
+        "anno.city.emberhold",
+        "anno.city.silverrun",
+    ]
+    assert body["truncated"] is False
+
+    write = client.post("/api/query", json={"sql": "UPDATE annotation SET rank = 1"})
+    assert write.status_code == 400
+    assert write.json()["detail"]["code"] == "SQL_FORBIDDEN"
+
+    multi = client.post("/api/query", json={"sql": "SELECT 1; SELECT 2"})
+    assert multi.status_code == 400
+    assert multi.json()["detail"]["code"] == "SQL_MULTI_STATEMENT"
+
+    invalid = client.post("/api/query", json={"sql": "SELECT * FROM no_such_table"})
+    assert invalid.status_code == 400
+    assert invalid.json()["detail"]["code"] == "SQL_INVALID"
+
+    missing_sql = client.post("/api/query", json={})
+    assert missing_sql.status_code == 400
+    assert missing_sql.json()["detail"]["code"] == "SQL_INVALID"
+
+    bad_limit = client.post("/api/query", json={"sql": "SELECT 1", "limit": "10"})
+    assert bad_limit.status_code == 400
+    assert bad_limit.json()["detail"]["code"] == "LIMIT_INVALID"
+
+
+def test_query_endpoint_without_db(tmp_path: Path) -> None:
+    build, web = _layout(tmp_path)
+    client = TestClient(
+        create_app(
+            build_dir=build,
+            web_dist=web,
+            db_path=tmp_path / "absent.db",
+            enable_sql=True,
+        )
+    )
+    response = client.post("/api/query", json={"sql": "SELECT 1"})
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "DB_MISSING"

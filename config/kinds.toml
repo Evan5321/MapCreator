@@ -8,6 +8,7 @@ label_mode = "point"
 default_rank = 1
 default_min_zoom = 0.0
 default_max_zoom = 8.0
+icon = "globe"
 color_token = "label.nature"
 attrs_schema = "schemas/kinds/_empty.schema.json"
 
@@ -16,6 +17,7 @@ label_mode = "point"
 default_rank = 1
 default_min_zoom = 0.0
 default_max_zoom = 7.0
+icon = "water"
 color_token = "label.water"
 attrs_schema = "schemas/kinds/_empty.schema.json"
 
@@ -24,6 +26,7 @@ label_mode = "point"
 default_rank = 2
 default_min_zoom = 3.0
 default_max_zoom = 9.0
+icon = "water"
 color_token = "label.water"
 attrs_schema = "schemas/kinds/_empty.schema.json"
 
@@ -41,6 +44,7 @@ label_mode = "point"
 default_rank = 3
 default_min_zoom = 5.0
 default_max_zoom = 12.0
+icon = "landmark"
 color_token = "label.nature"
 attrs_schema = "schemas/kinds/_empty.schema.json"
 
@@ -49,6 +53,7 @@ label_mode = "point"
 default_rank = 2
 default_min_zoom = 2.0
 default_max_zoom = 9.0
+icon = "mountain"
 color_token = "label.nature"
 attrs_schema = "schemas/kinds/_empty.schema.json"
 
@@ -66,6 +71,7 @@ label_mode = "point"
 default_rank = 4
 default_min_zoom = 8.0
 default_max_zoom = 14.0
+icon = "natural"
 color_token = "label.nature"
 attrs_schema = "schemas/kinds/_empty.schema.json"
 
@@ -84,6 +90,7 @@ label_mode = "point"
 default_rank = 1
 default_min_zoom = 2.0
 default_max_zoom = 8.0
+icon = "star"
 color_token = "label.political"
 attrs_schema = "schemas/kinds/country.schema.json"
 
@@ -92,6 +99,7 @@ label_mode = "point"
 default_rank = 2
 default_min_zoom = 3.0
 default_max_zoom = 10.0
+icon = "marker"
 color_token = "label.political"
 attrs_schema = "schemas/kinds/_empty.schema.json"
 
@@ -118,6 +126,7 @@ label_mode = "point"
 default_rank = 4
 default_min_zoom = 10.0
 default_max_zoom = 17.0
+icon = "village"
 color_token = "label.political"
 attrs_schema = "schemas/kinds/_empty.schema.json"
 
@@ -126,6 +135,7 @@ label_mode = "point"
 default_rank = 4
 default_min_zoom = 10.0
 default_max_zoom = 17.0
+icon = "marker"
 color_token = "label.political"
 attrs_schema = "schemas/kinds/_empty.schema.json"
 
@@ -160,7 +170,7 @@ label_mode = "point"
 default_rank = 4
 default_min_zoom = 11.0
 default_max_zoom = 17.0
-icon = "station"
+icon = "rail-metro"
 color_token = "label.transit"
 attrs_schema = "schemas/kinds/station.schema.json"
 
@@ -224,7 +234,7 @@ label_mode = "point"
 default_rank = 5
 default_min_zoom = 13.0
 default_max_zoom = 17.0
-icon = "religious"
+icon = "place-of-worship"
 color_token = "label.facility"
 attrs_schema = "schemas/kinds/_empty.schema.json"
 
@@ -234,5 +244,14 @@ default_rank = 5
 default_min_zoom = 13.0
 default_max_zoom = 17.0
 icon = "shop"
-color_token = "label.facility"
+color_token = "label.commerce"
+attrs_schema = "schemas/kinds/_empty.schema.json"
+
+[kinds.government]
+label_mode = "point"
+default_rank = 4
+default_min_zoom = 12.0
+default_max_zoom = 17.0
+icon = "town-hall"
+color_token = "label.government"
 attrs_schema = "schemas/kinds/_empty.schema.json"

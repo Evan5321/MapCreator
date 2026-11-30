@@ -18,6 +18,18 @@
             <span id="topbar-subtitle">浏览模式 · 只读</span>
           </div>
         </div>
+        <div class="topbar-search">
+          <input
+            id="search-input"
+            type="search"
+            placeholder="搜索地名（中 / 英 / 别名）"
+            autocomplete="off"
+            aria-label="搜索标注"
+            aria-controls="search-results"
+            aria-expanded="false"
+          />
+          <div id="search-results" class="search-results" role="listbox" hidden></div>
+        </div>
         <div class="topbar-actions">
           <button id="btn-mode" class="ghost-button" type="button">进入编辑</button>
           <button id="btn-export" class="ghost-button" type="button" hidden>导出 JSON</button>

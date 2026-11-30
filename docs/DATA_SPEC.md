@@ -163,7 +163,7 @@ FTS/RTree 由 `annotation` 上的 `AFTER INSERT/UPDATE/DELETE` 触发器维护�
 - 简化用 `shapely.simplify(tol, preserve_topology=True)`。
 - 标注进入其 `[min_zoom, max_zoom]` 覆盖到的每个带；带内仍用 style filter 精确判定。
 
-## 8. kind 注册表（首批 27 个）
+## 8. kind 注册表（28 个）
 
 | 组 | kind（rank/min/max） |
 |---|---|
@@ -171,7 +171,9 @@ FTS/RTree 由 `annotation` 上的 `AFTER INSERT/UPDATE/DELETE` 触发器维护�
 | 自然（线） | `river`(3/5/14) |
 | 人文 | `country`(1/2/8) `region`(2/3/10) `city`(2/4/13) `town`(3/8/15) `village`(4/10/17) `district`(4/10/17) `park`(4/10/17) |
 | 交通 | `metro_line`(3/9/15，线) `road`(4/9/15，线) `station`(4/11/17) `airport`(4/10/17) `port`(4/10/17) |
-| 设施 | `hospital`(4/12/17) `school`(4/12/17) `university`(4/12/17) `museum`(5/13/17) `temple`(5/13/17) `market`(5/13/17) |
+| 设施 | `hospital`(4/12/17) `school`(4/12/17) `university`(4/12/17) `museum`(5/13/17) `temple`(5/13/17) `market`(5/13/17，商场) `government`(4/12/17，政务机构) |
+
+点类 kind 必须声明 `icon`（构建配置校验）；图标取自 [Maki](https://labs.mapbox.com/maki-icons/)（CC0），存于 `assets/icons/*.svg`，由前端按 `kind → icon` 渲染为「彩色圆底 + 白色符号」。
 
 新增 kind 需要同时提供：`config/kinds.toml` 条目、`schemas/kinds/<kind>.schema.json`、图标（point 类）、调色板 token。
 

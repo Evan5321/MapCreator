@@ -20,6 +20,7 @@ from .core import (
     schema_version,
 )
 from .dump import check_search_text, dump_sql, rebuild_indexes, restore_sql, verify_dump
+from .query import MAX_ROWS, run_readonly_sql, validate_readonly_sql
 from .store import (
     all_annotations,
     export_annotations,
@@ -35,6 +36,7 @@ from .store import (
 
 __all__ = [
     "JOURNAL_MODES",
+    "MAX_ROWS",
     "SCHEMA_SQL",
     "SCHEMA_VERSION",
     "all_annotations",
@@ -50,10 +52,12 @@ __all__ = [
     "recompute_search_text",
     "restore",
     "restore_sql",
+    "run_readonly_sql",
     "schema_version",
     "search",
     "search_text_for",
     "soft_delete",
     "upsert_annotation",
+    "validate_readonly_sql",
     "verify_dump",
 ]
