@@ -6,7 +6,7 @@
  *   点工具  -> 只创建标注（anno.*，带 lon/lat，不生成几何）
  *   线/面   -> 创建几何（geo.*），并挂一个 label_mode=line 的标注
  *
- * 本阶段不写任何后端接口，草稿只在浏览器内存，导出 JSON 交付。
+ * 编辑服务开启时加载既有数据并经 FastAPI 落库；只读服务仍支持内存草稿与导出。
  */
 
 import {
@@ -19,6 +19,7 @@ import {
   TerraDrawSelectMode,
 } from 'terra-draw';
 import { TerraDrawMapLibreGLAdapter } from 'terra-draw-maplibre-gl-adapter';
+import { deleteAnnotation, deleteGeometry, getAnnotations, saveAnnotation } from './api.js';
 import { createHistory } from './history.js';
 import { createInspector } from './inspector.js';
 import { section } from './panels.js';
@@ -86,6 +87,12 @@ const SELECT_FLAGS = {
  *   attrs: Record<string, unknown>,
  *   labelMode: 'point' | 'line' | 'none',
  *   origin: 'draft' | 'existing',
+ *   revision: number,
+ *   parentId: string | null,
+ *   icon: string | null,
+ *   persisted: boolean,
+ *   dirty?: boolean,
+ *   geometryProperties: Record<string, unknown> | null,
  *   lon: number,
  *   lat: number,
  * }} Draft
@@ -98,13 +105,52 @@ const SELECT_FLAGS = {
  *     world: { default_lang: string, languages: string[] },
  *     kinds: Record<string, { rank?: number, color?: string }>,
  *   },
+ *   persistent?: boolean,
  *   onStatus?: (text: string) => void,
  *   onSelection?: (draft: Draft | null) => void,
  *   onProbe?: (state: { enabled: boolean, tool: string, draftCount: number }) => void,
+ *   onDrafts?: (drafts: Draft[] | null) => void,
  * }} options
  */
-export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
+export function createEditor({
+  map,
+  world,
+  persistent = false,
+  onStatus,
+  onSelection,
+  onProbe,
+  onDrafts,
+}) {
   const adapter = new TerraDrawMapLibreGLAdapter({ map });
+  let enabled = false;
+
+  /** 退出编辑后隐藏 Terra Draw 覆盖层；编辑态保持可见以保证命中测试正常。 */
+  function featureOpacity() {
+    return enabled ? 1 : 0;
+  }
+
+  /** @param {any} feature */
+  function kindColor(feature) {
+    const props = feature?.properties ?? {};
+    if (typeof props.line_color === 'string' && props.line_color) return props.line_color;
+    const kind = props.kind;
+    return (kind && world.kinds[kind]?.color) || ACCENT;
+  }
+
+  /** @param {any} feature */
+  function pointWidth(feature) {
+    const rank = feature?.properties?.rank ?? 3;
+    return { 1: 12, 2: 10, 3: 8, 4: 6, 5: 5 }[rank] ?? 7;
+  }
+
+  /** @param {any} feature */
+  function lineWidth(feature) {
+    const kind = feature?.properties?.kind;
+    if (kind === 'river' || kind === 'canal') return 2;
+    if (kind === 'road' || kind === 'street' || kind === 'trail') return 2.6;
+    return 2.4;
+  }
+
   const draw = new TerraDraw({
     adapter,
     modes: [
@@ -112,11 +158,19 @@ export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
         pointerDistance: 8,
         flags: SELECT_FLAGS,
         allowManualDeselection: true,
-        keyEvents: { deselect: 'Escape', delete: 'Delete', rotate: null, scale: null },
+        keyEvents: {
+          deselect: 'Escape',
+          delete: persistent ? null : 'Delete',
+          rotate: null,
+          scale: null,
+        },
         styles: {
-          selectedPointColor: '#ffffff',
-          selectedPointWidth: 7,
-          selectedPointOutlineColor: ACCENT,
+          selectedPointColor: (/** @type {any} */ feature) =>
+            feature?.properties?.selected ? '#ffffff' : kindColor(feature),
+          selectedPointWidth: (/** @type {any} */ feature) =>
+            feature?.properties?.selected ? 7 : pointWidth(feature),
+          selectedPointOpacity: featureOpacity,
+          selectedPointOutlineColor: '#0b1020',
           selectedPointOutlineWidth: 2,
           selectionPointColor: ACCENT,
           selectionPointWidth: 6,
@@ -126,57 +180,72 @@ export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
           midPointWidth: 5,
           midPointOutlineColor: '#0b1020',
           midPointOutlineWidth: 1,
-          selectedLineStringColor: '#9ccaff',
-          selectedLineStringWidth: 3,
-          selectedPolygonColor: ACCENT,
+          selectedLineStringColor: (/** @type {any} */ feature) =>
+            feature?.properties?.selected ? '#9ccaff' : kindColor(feature),
+          selectedLineStringWidth: (/** @type {any} */ feature) =>
+            feature?.properties?.selected ? 3 : lineWidth(feature),
+          selectedLineStringOpacity: featureOpacity,
+          selectedPolygonColor: kindColor,
           selectedPolygonFillOpacity: 0.22,
-          selectedPolygonOutlineColor: '#9ccaff',
+          selectedPolygonOutlineColor: (/** @type {any} */ feature) =>
+            feature?.properties?.selected ? '#9ccaff' : kindColor(feature),
           selectedPolygonOutlineWidth: 2,
+          selectedPolygonOutlineOpacity: featureOpacity,
         },
       }),
       new TerraDrawPointMode({
         pointerDistance: 8,
         styles: {
-          pointColor: ACCENT,
-          pointWidth: 7,
+          pointColor: kindColor,
+          pointWidth: pointWidth,
+          pointOpacity: featureOpacity,
           pointOutlineColor: '#0b1020',
           pointOutlineWidth: 1.5,
         },
       }),
       new TerraDrawLineStringMode({
         pointerDistance: 8,
-        styles: { lineStringColor: ACCENT, lineStringWidth: 2 },
+        styles: {
+          lineStringColor: kindColor,
+          lineStringWidth: lineWidth,
+          lineStringOpacity: featureOpacity,
+        },
       }),
       new TerraDrawPolygonMode({
         pointerDistance: 8,
         styles: {
-          polygonFillColor: ACCENT,
-          polygonFillOpacity: 0.2,
-          polygonOutlineColor: '#9ccaff',
-          polygonOutlineWidth: 2,
+          fillColor: kindColor,
+          fillOpacity: (/** @type {any} */ feature) => 0.2 * featureOpacity(feature),
+          outlineColor: kindColor,
+          outlineOpacity: featureOpacity,
+          outlineWidth: 2,
         },
       }),
       new TerraDrawRectangleMode({
         pointerDistance: 8,
         styles: {
-          polygonFillColor: ACCENT,
-          polygonFillOpacity: 0.2,
-          polygonOutlineColor: '#9ccaff',
-          polygonOutlineWidth: 2,
+          fillColor: kindColor,
+          fillOpacity: (/** @type {any} */ feature) => 0.2 * featureOpacity(feature),
+          outlineColor: kindColor,
+          outlineOpacity: featureOpacity,
+          outlineWidth: 2,
         },
       }),
       new TerraDrawRenderMode({
         modeName: 'render',
         styles: {
-          pointColor: ACCENT,
-          pointWidth: 7,
+          pointColor: kindColor,
+          pointWidth: pointWidth,
+          pointOpacity: featureOpacity,
           pointOutlineColor: '#0b1020',
           pointOutlineWidth: 1.5,
-          lineStringColor: ACCENT,
-          lineStringWidth: 2,
-          polygonFillColor: ACCENT,
-          polygonFillOpacity: 0.18,
-          polygonOutlineColor: '#9ccaff',
+          lineStringColor: kindColor,
+          lineStringWidth: lineWidth,
+          lineStringOpacity: featureOpacity,
+          polygonFillColor: kindColor,
+          polygonFillOpacity: (/** @type {any} */ feature) => 0.18 * featureOpacity(feature),
+          polygonOutlineColor: kindColor,
+          polygonOutlineOpacity: featureOpacity,
           polygonOutlineWidth: 1.5,
         },
       }),
@@ -194,9 +263,21 @@ export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
   /** @type {string | null} */
   let selectedKey = null;
   let tool = 'select';
-  let enabled = false;
   let started = false;
+  /** @type {any | null} 底图 geometry source 的原始集合，退出编辑时还原。 */
+  let worldOriginal = null;
+  /** @type {string[]} */
+  let basePending = [];
+  let baseFrame = 0;
+  /** 本会话内删除的草稿要素 id，重建底图数据时一并移除。 */
+  const baseDropped = new Set();
+  let basePreviousIds = new Set();
+  /** @type {Map<string, string>} Terra 要素样式属性签名，避免拖动时重复更新。 */
+  const styleSignatures = new Map();
+  /** @type {Map<string, string>} Terra 要素几何签名，只有几何真正变化才标记未保存。 */
+  const geometrySignatures = new Map();
   let suppress = false;
+  let stylingUpdate = false;
   let commitTimer = 0;
   let fallbackCounter = 0;
   /** @type {(() => void) | null} */
@@ -205,7 +286,10 @@ export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
 
   // ---------- 左栏分节 ----------
 
-  const toolbarPanel = section({ title: '工具', subtitle: '草稿仅存内存' });
+  const toolbarPanel = section({
+    title: '工具',
+    subtitle: persistent ? '保存即写入当前编辑库' : '草稿仅存内存',
+  });
   toolbarPanel.root.id = 'editor-toolbar';
   const toolGrid = document.createElement('div');
   toolGrid.className = 'tool-grid';
@@ -258,19 +342,7 @@ export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
 
   const inspector = createInspector({
     world,
-    onSave: (draft) => {
-      const stored = drafts.get(draft.key);
-      if (!stored) return;
-      Object.assign(stored, draft);
-      finalizeIds(stored);
-      drafts.set(stored.key, stored);
-      inspector.open(stored);
-      selectedKey = stored.key;
-      onSelection?.(clone(stored));
-      commitNow();
-      onStatus?.(`已保存草稿 ${stored.annotationId ?? '（未命名）'}`);
-      notifyProbe();
-    },
+    onSave: (draft) => saveDraft(draft),
     onCancel: (draft, meta) => {
       const stored = drafts.get(draft.key);
       if (!stored) return;
@@ -308,7 +380,7 @@ export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
   });
 
   draw.on('change', (ids, type) => {
-    if (!enabled || suppress) return;
+    if (!enabled || suppress || stylingUpdate) return;
     if (type === 'create') {
       // 画线/面会产生辅助 Point 要素，只有点工具创建的 Point 才是标注草稿。
       if (draw.getMode() === 'point') {
@@ -330,7 +402,22 @@ export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
     } else if (type === 'delete') {
       removeDraftsFor(ids);
     }
-    if (type !== 'styling') scheduleCommit();
+    if (type !== 'styling') {
+      // 拖拽点/顶点时先同步锚点，让标签层即时跟随，再进入防抖历史提交。
+      for (const id of ids) {
+        const draft = findByTerraId(id);
+        if (draft) {
+          const signature = geometrySignature(draw.getSnapshotFeature(id));
+          if (geometrySignatures.get(String(id)) !== signature) {
+            geometrySignatures.set(String(id), signature);
+            draft.dirty = true;
+          }
+          syncAnchor(draft);
+        }
+      }
+      notifyDrafts();
+      scheduleCommit();
+    }
   });
 
   draw.on('select', (id) => {
@@ -355,7 +442,7 @@ export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
 
   // ---------- 对外接口 ----------
 
-  function enable() {
+  async function enable() {
     if (enabled) return;
     enabled = true;
     const body = document.getElementById('leftbar-body');
@@ -366,8 +453,10 @@ export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
     if (!started) {
       draw.start();
       started = true;
-      history.reset(snapshot());
     }
+    await loadWorldData();
+    if (persistent) await loadExisting();
+    history.reset(snapshot());
     setTool('select');
     unbindShortcuts = bindShortcuts({
       KeyV: () => setTool('select'),
@@ -380,23 +469,45 @@ export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
       'Ctrl+KeyZ': () => undo(),
       'Ctrl+Shift+KeyZ': () => redo(),
     });
-    onStatus?.('编辑模式 · 草稿仅存内存');
+    onStatus?.(persistent ? `编辑模式 · 已载入 ${drafts.size} 条` : '编辑模式 · 草稿仅存内存');
+    notifyDrafts();
     notifyProbe();
   }
 
-  function disable() {
-    if (!enabled) return;
+  /** @returns {Promise<boolean>} 是否成功退出（false = 用户取消或保存失败） */
+  async function disable() {
+    if (!enabled) return true;
+    if (persistent) {
+      const dirty = [...drafts.values()].filter((draft) => draft.dirty);
+      if (dirty.length > 0) {
+        const saveFirst = window.confirm(`有 ${dirty.length} 条未保存改动，保存后退出？`);
+        if (saveFirst) {
+          try {
+            for (const draft of dirty) await saveDraft(draft);
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            onStatus?.(`保存失败，仍在编辑模式：${message}`);
+            return false;
+          }
+        } else if (!window.confirm('放弃未保存改动并退出？')) {
+          return false;
+        }
+      }
+    }
     enabled = false;
     unbindShortcuts?.();
     unbindShortcuts = null;
     if (started) draw.setMode('render');
+    restoreWorld();
     inspector.close();
     selectedKey = null;
     toolbarPanel.root.remove();
     propsPanel.root.remove();
+    onDrafts?.(null);
     onSelection?.(null);
     onStatus?.('浏览模式 · 只读');
     notifyProbe();
+    return true;
   }
 
   /** @param {string} next */
@@ -409,7 +520,7 @@ export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
       button.classList.toggle('is-active', name === next);
       button.setAttribute('aria-pressed', String(name === next));
     }
-    onStatus?.(`工具：${labelOf(next)} · 草稿 ${drafts.size} 条`);
+    onStatus?.(`工具：${labelOf(next)} · ${persistent ? '要素' : '草稿'} ${drafts.size} 条`);
     notifyProbe();
   }
 
@@ -464,14 +575,79 @@ export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
       openDraft(existing);
       return clone(existing);
     }
-    /** @type {Draft} */
-    const draft = {
+    const draft = existingDraft(detail, null);
+    drafts.set(draft.key, draft);
+    openDraft(draft);
+    notifyDrafts();
+    notifyProbe();
+    return clone(draft);
+  }
+
+  /** 从编辑存储读取全部既有标注，并把可编辑几何注入 Terra Draw。 */
+  async function loadExisting() {
+    const payload = await getAnnotations();
+    const geometries = new Map(
+      (payload.geometry?.features ?? []).map((/** @type {any} */ feature) => [feature.id, feature]),
+    );
+    const nextDrafts = new Map();
+    const features = [];
+    for (const annotation of payload.annotations ?? []) {
+      const source = annotation.geometry_id ? geometries.get(annotation.geometry_id) : null;
+      const geometry = annotation.geometry_id
+        ? source?.geometry
+        : annotation.label_mode === 'none'
+          ? null
+          : { type: 'Point', coordinates: [annotation.lon, annotation.lat] };
+      const mode = terraMode(geometry?.type);
+      const terraId = mode ? draw.getFeatureId() : null;
+      if (terraId !== null) {
+        features.push({
+          type: 'Feature',
+          id: terraId,
+          geometry: clone(geometry),
+          properties: { mode },
+        });
+      }
+      const draft = existingDraft(annotation, terraId);
+      draft.geometryProperties = source ? clone(source.properties) : null;
+      nextDrafts.set(draft.key, draft);
+    }
+    suppress = true;
+    try {
+      draw.clear();
+      if (features.length > 0) draw.addFeatures(features);
+      drafts = nextDrafts;
+      geometrySignatures.clear();
+      for (const draft of drafts.values()) {
+        if (draft.terraId === null) continue;
+        geometrySignatures.set(
+          String(draft.terraId),
+          geometrySignature(draw.getSnapshotFeature(draft.terraId)),
+        );
+      }
+    } finally {
+      suppress = false;
+    }
+    selectedKey = null;
+    inspector.close();
+    onSelection?.(null);
+    notifyDrafts();
+    notifyProbe();
+  }
+
+  /**
+   * @param {any} detail
+   * @param {string | number | null} terraId
+   * @returns {Draft}
+   */
+  function existingDraft(detail, terraId) {
+    return {
       key: `existing:${detail.id}`,
-      terraId: null,
+      terraId,
       annotationId: detail.id,
       geometryId: detail.geometry_id ?? null,
       kind: detail.kind,
-      names: (detail.names ?? []).map((item) => ({
+      names: (detail.names ?? []).map((/** @type {any} */ item) => ({
         lang: item.lang,
         name: item.name,
         role: item.role ?? 'name',
@@ -484,13 +660,15 @@ export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
       attrs: detail.attrs ?? {},
       labelMode: detail.label_mode ?? 'point',
       origin: 'existing',
+      revision: detail.revision ?? 1,
+      parentId: detail.parent_id ?? null,
+      icon: detail.icon ?? null,
+      persisted: true,
+      dirty: false,
+      geometryProperties: null,
       lon: detail.lon,
       lat: detail.lat,
     };
-    drafts.set(draft.key, draft);
-    openDraft(draft);
-    notifyProbe();
-    return clone(draft);
   }
 
   /**
@@ -519,29 +697,7 @@ export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
       syncAnchor(draft);
       finalizeIds(draft);
 
-      /** @type {Record<string, unknown>} */
-      const item = {
-        id: draft.annotationId,
-        kind: draft.kind,
-        lon: round6(draft.lon),
-        lat: round6(draft.lat),
-        rank: draft.rank,
-        label_mode: draft.labelMode,
-        names: draft.names
-          .filter((name) => name.name)
-          .map((name) => ({
-            lang: name.lang,
-            name: name.name,
-            role: name.role ?? 'name',
-            is_primary: Boolean(name.is_primary),
-          })),
-      };
-      if (draft.min_zoom !== null) item.min_zoom = draft.min_zoom;
-      if (draft.max_zoom !== null) item.max_zoom = draft.max_zoom;
-      if (draft.description) item.description = draft.description;
-      if (draft.attrs && Object.keys(draft.attrs).length > 0) item.attrs = draft.attrs;
-      if (draft.labelMode !== 'point' && draft.geometryId) item.geometry_id = draft.geometryId;
-      annotations.push(item);
+      annotations.push(annotationPayload(draft));
 
       if (draft.terraId !== null && draft.labelMode !== 'point') {
         const feature = draw.getSnapshotFeature(draft.terraId);
@@ -550,7 +706,7 @@ export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
             type: 'Feature',
             id: draft.geometryId,
             geometry: roundGeometry(feature.geometry),
-            properties: { kind: draft.kind },
+            properties: clone(draft.geometryProperties ?? { kind: draft.kind }),
           });
         }
       }
@@ -610,6 +766,102 @@ export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
 
   // ---------- 内部实现 ----------
 
+  /** @param {Draft} draft */
+  async function saveDraft(draft) {
+    const stored = drafts.get(draft.key);
+    if (!stored) return;
+    if (!persistent) {
+      Object.assign(stored, draft);
+      finalizeIds(stored);
+      inspector.open(stored);
+      selectedKey = stored.key;
+      onSelection?.(clone(stored));
+      commitNow();
+      onStatus?.(`已保存草稿 ${stored.annotationId ?? '（未命名）'}`);
+      notifyProbe();
+      return;
+    }
+    const next = /** @type {Draft} */ (clone(draft));
+    syncAnchor(next);
+    const problem = exportProblem(next);
+    if (problem) throw new Error(problem);
+    finalizeIds(next);
+    const payload = annotationPayload(next);
+    if (next.terraId !== null && next.labelMode !== 'point') {
+      const feature = draw.getSnapshotFeature(next.terraId);
+      if (feature && next.geometryId) {
+        payload.geometry = {
+          type: 'Feature',
+          id: next.geometryId,
+          geometry: roundGeometry(feature.geometry),
+          properties: clone(next.geometryProperties ?? { kind: next.kind }),
+        };
+      }
+    }
+    try {
+      const response = await saveAnnotation(payload, !stored.persisted);
+      const saved = response.annotation;
+      Object.assign(stored, next, {
+        annotationId: saved.id,
+        geometryId: saved.geometry_id ?? null,
+        revision: saved.revision,
+        origin: 'existing',
+        persisted: true,
+        lon: saved.lon,
+        lat: saved.lat,
+      });
+      if (response.geometry) stored.geometryProperties = clone(response.geometry.properties);
+      stored.dirty = false;
+      if (stored.terraId !== null) {
+        geometrySignatures.set(
+          String(stored.terraId),
+          geometrySignature(draw.getSnapshotFeature(stored.terraId)),
+        );
+      }
+      drafts.set(stored.key, stored);
+      inspector.open(stored);
+      selectedKey = stored.key;
+      onSelection?.(clone(stored));
+      commitNow();
+      onStatus?.(`已写入 ${stored.annotationId} · revision ${stored.revision}`);
+      notifyProbe();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      onStatus?.(`保存失败：${message}`);
+      throw error;
+    }
+  }
+
+  /** @param {Draft} draft */
+  function annotationPayload(draft) {
+    /** @type {Record<string, unknown>} */
+    const item = {
+      id: draft.annotationId,
+      kind: draft.kind,
+      lon: round6(draft.lon),
+      lat: round6(draft.lat),
+      rank: draft.rank,
+      label_mode: draft.labelMode,
+      revision: draft.revision,
+      parent_id: draft.parentId,
+      icon: draft.icon,
+      min_zoom: draft.min_zoom,
+      max_zoom: draft.max_zoom,
+      description: draft.description || null,
+      attrs: draft.attrs ?? {},
+      names: draft.names
+        .filter((name) => name.name)
+        .map((name) => ({
+          lang: name.lang,
+          name: name.name,
+          role: name.role ?? 'name',
+          is_primary: Boolean(name.is_primary),
+        })),
+    };
+    if (draft.labelMode !== 'point' && draft.geometryId) item.geometry_id = draft.geometryId;
+    return item;
+  }
+
   /**
    * @param {string | number} terraId
    * @param {any} feature
@@ -618,6 +870,7 @@ export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
   function createDraft(terraId, feature) {
     const geometryType = String(feature.geometry?.type ?? 'Point');
     const anchor = anchorOf(feature.geometry);
+    geometrySignatures.set(String(terraId), geometrySignature(feature));
     return {
       key: `terra:${terraId}`,
       terraId,
@@ -632,6 +885,12 @@ export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
       attrs: {},
       labelMode: geometryType === 'Point' ? 'point' : 'line',
       origin: 'draft',
+      revision: 1,
+      parentId: null,
+      icon: null,
+      persisted: false,
+      dirty: true,
+      geometryProperties: null,
       lon: anchor[0],
       lat: anchor[1],
     };
@@ -668,16 +927,37 @@ export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
       onStatus?.('没有选中的草稿可删除');
       return;
     }
-    deleteDraft(draft);
+    void deleteDraft(draft).catch(() => {});
   }
 
   /** @param {Draft} draft */
-  function deleteDraft(draft) {
+  async function deleteDraft(draft) {
     const stored = drafts.get(draft.key) ?? draft;
     const label = primaryName(stored) || stored.annotationId || '未命名草稿';
     if (!window.confirm(`删除「${label}」？`)) return;
+    if (persistent && stored.persisted && stored.annotationId) {
+      try {
+        if (stored.geometryId) {
+          await deleteGeometry(stored.geometryId);
+        } else {
+          await deleteAnnotation(stored.annotationId, stored.revision);
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        onStatus?.(`删除失败：${message}`);
+        throw error;
+      }
+      if (stored.geometryId) {
+        for (const [key, other] of [...drafts]) {
+          if (key !== stored.key && other.geometryId === stored.geometryId) {
+            removeDraft(other);
+          }
+        }
+      }
+    }
     removeDraft(stored);
     commitNow();
+    onStatus?.(`已删除 ${stored.annotationId ?? label}`);
   }
 
   /** @param {Draft} draft */
@@ -705,6 +985,9 @@ export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
       if (draft.terraId === null) continue;
       if (!ids.some((id) => String(id) === String(draft.terraId))) continue;
       drafts.delete(key);
+      const terraKey = String(draft.terraId);
+      geometrySignatures.delete(terraKey);
+      styleSignatures.delete(terraKey);
       if (selectedKey === key) {
         selectedKey = null;
         inspector.close();
@@ -732,6 +1015,14 @@ export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
       if (Array.isArray(snap.features) && snap.features.length > 0) {
         draw.addFeatures(snap.features.map((/** @type {any} */ feature) => clone(feature)));
       }
+      geometrySignatures.clear();
+      for (const draft of drafts.values()) {
+        if (draft.terraId === null) continue;
+        geometrySignatures.set(
+          String(draft.terraId),
+          geometrySignature(draw.getSnapshotFeature(draft.terraId)),
+        );
+      }
     } finally {
       suppress = false;
     }
@@ -739,6 +1030,7 @@ export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
     inspector.close();
     onSelection?.(null);
     updateHistoryButtons();
+    notifyDrafts();
     notifyProbe();
   }
 
@@ -757,7 +1049,9 @@ export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
       commitTimer = 0;
     }
     if (!started) return;
+    for (const draft of drafts.values()) syncAnchor(draft);
     history.push(snapshot());
+    notifyDrafts();
     updateHistoryButtons();
   }
 
@@ -765,6 +1059,117 @@ export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
     undoButton.disabled = !history.canUndo();
     redoButton.disabled = !history.canRedo();
     undoButton.title = history.canUndo() ? `撤销（${history.depth()} 步）` : '没有可撤销的操作';
+  }
+
+  /** 读取底图几何集合，进入编辑后从 source 中移除已有草稿要素。 */
+  async function loadWorldData() {
+    const source = /** @type {any} */ (map.getSource('geometry'));
+    const data = source?.serialize?.()?.data;
+    if (data && typeof data === 'object') {
+      worldOriginal = clone(data);
+    } else if (typeof data === 'string') {
+      const response = await fetch(data);
+      if (!response.ok) throw new Error(`无法读取底图几何：HTTP ${response.status}`);
+      worldOriginal = await response.json();
+    } else {
+      throw new Error('无法读取底图几何（geometry source 缺少 data）');
+    }
+    baseDropped.clear();
+    basePreviousIds = new Set();
+  }
+
+  function restoreWorld() {
+    const source = /** @type {any} */ (map.getSource('geometry'));
+    if (persistent) {
+      // 浏览态直接读服务端实时数据（可编辑服务由编辑库生成），避免显示旧构建。
+      source?.setData(`/map/unified.geojson?v=${Date.now()}`);
+      worldOriginal = null;
+      basePending = [];
+      baseDropped.clear();
+      basePreviousIds = new Set();
+      return;
+    }
+    if (!worldOriginal) return;
+    if (baseFrame) {
+      cancelAnimationFrame(baseFrame);
+      baseFrame = 0;
+    }
+    source?.setData(worldOriginal);
+    worldOriginal = null;
+    basePending = [];
+    baseDropped.clear();
+    basePreviousIds = new Set();
+  }
+
+  /** 从底图数据中移除已有草稿要素，避免旧线/旧点残留（不改图层 filter）。 */
+  function syncBase() {
+    if (!worldOriginal) return;
+    const ids = [];
+    for (const draft of drafts.values()) {
+      if (draft.terraId === null) continue;
+      const id = draft.geometryId ?? draft.annotationId;
+      if (id) ids.push(String(id));
+    }
+    basePending = ids;
+    if (baseFrame) return;
+    baseFrame = requestAnimationFrame(() => {
+      baseFrame = 0;
+      flushWorld();
+    });
+  }
+
+  function flushWorld() {
+    if (!worldOriginal) return;
+    const current = new Set(basePending);
+    for (const id of basePreviousIds) {
+      if (!current.has(id)) baseDropped.add(id);
+    }
+    for (const id of current) baseDropped.delete(id);
+    basePreviousIds = current;
+
+    /** @type {any} */
+    const collection = clone(worldOriginal);
+    collection.features = collection.features.filter(
+      (/** @type {any} */ feature) =>
+        !current.has(String(feature.id)) && !baseDropped.has(String(feature.id)),
+    );
+    const source = /** @type {any} */ (map.getSource('geometry'));
+    source?.setData(collection);
+  }
+
+  /** 把 kind/rank/line_color 同步给 Terra 要素，让草稿按原样式渲染。 */
+  function syncTerraStyles() {
+    const live = new Set();
+    stylingUpdate = true;
+    try {
+      for (const draft of drafts.values()) {
+        if (draft.terraId === null) continue;
+        const id = String(draft.terraId);
+        live.add(id);
+        const source = draft.geometryProperties ?? {};
+        const props = {
+          kind: source.kind ?? draft.kind,
+          rank: draft.rank ?? 3,
+          ...(source.layer ? { layer: source.layer } : {}),
+          ...(source.line_color ? { line_color: source.line_color } : {}),
+        };
+        const signature = JSON.stringify([props.kind, props.rank, props.line_color, props.layer]);
+        if (styleSignatures.get(id) === signature) continue;
+        styleSignatures.set(id, signature);
+        if (draw.hasFeature(draft.terraId)) draw.updateFeatureProperties(draft.terraId, props);
+      }
+    } finally {
+      stylingUpdate = false;
+    }
+    for (const id of [...styleSignatures.keys()]) {
+      if (!live.has(id)) styleSignatures.delete(id);
+    }
+  }
+
+  function notifyDrafts() {
+    syncBase();
+    syncTerraStyles();
+    onDrafts?.(drafts.size ? [...drafts.values()].map((draft) => clone(draft)) : []);
   }
 
   function notifyProbe() {
@@ -782,6 +1187,11 @@ export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
       (a, b) => (world.kinds[a]?.rank ?? 99) - (world.kinds[b]?.rank ?? 99) || a.localeCompare(b),
     );
     return sorted[0] ?? 'city';
+  }
+
+  /** 几何签名：坐标系化的 GeoJSON，用于判断拖动是否真正改变了几何。 */
+  function geometrySignature(feature) {
+    return JSON.stringify(feature?.geometry ?? null);
   }
 
   /** @param {Draft} draft */
@@ -843,6 +1253,7 @@ export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
   function destroy() {
     unbindShortcuts?.();
     unbindShortcuts = null;
+    restoreWorld();
     toolbarPanel.root.remove();
     propsPanel.root.remove();
     if (started) {
@@ -884,6 +1295,14 @@ export function createEditor({ map, world, onStatus, onSelection, onProbe }) {
   function labelOf(toolName) {
     return TOOLS.find((item) => item.tool === toolName)?.label ?? toolName;
   }
+}
+
+/** Terra Draw 可直接编辑的几何类型；Multi* 仍可读属性，但不注入绘制引擎。 */
+function terraMode(type) {
+  if (type === 'Point') return 'point';
+  if (type === 'LineString') return 'linestring';
+  if (type === 'Polygon') return 'polygon';
+  return null;
 }
 
 /**

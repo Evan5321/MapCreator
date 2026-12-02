@@ -13,14 +13,17 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from .. import __version__
 from ..build import manifest as manifest_mod
 from ..config import AppConfig
+from ..data.annotations import read_attrs_schema
 from ..db import repo
 from ..errors import DataValidationError, MapCreatorError
 from ..models import Annotation
+from . import live_data
+from .editing import EditStore
 
 
 def register_routes(
@@ -34,6 +37,29 @@ def register_routes(
 ) -> None:
     """注册只读端点；写端点未开启时保持 404。"""
     band_names = [band.name for band in config.bands]
+
+    def edit_store() -> EditStore | None:
+        return getattr(app.state, "edit_store", None)
+
+    @app.get("/map/unified.geojson")
+    def unified_geojson() -> Response:
+        store = edit_store()
+        if store is not None:
+            return JSONResponse(
+                live_data.unified_geojson(config, store),
+                headers=live_data.NO_STORE,
+            )
+        path = build_dir / "unified.geojson"
+        if not path.is_file():
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "BUILD_MISSING",
+                    "message": "构建产物缺失：unified.geojson",
+                    "remediation": "运行 `mapcreator build`",
+                },
+            )
+        return FileResponse(path)
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
@@ -72,6 +98,9 @@ def register_routes(
                     "max_zoom": kind.default_max_zoom,
                     "icon": kind.icon,
                     "color": config.palette.label_tokens[kind.color_token].color,
+                    "attrs_schema": read_attrs_schema(config.root / kind.attrs_schema)
+                    if kind.attrs_schema
+                    else None,
                 }
                 for name, kind in sorted(config.kinds.items())
             },
@@ -91,11 +120,17 @@ def register_routes(
         }
 
     @app.get("/api/data/{band}")
-    def band_data(band: str) -> FileResponse:
+    def band_data(band: str) -> Response:
         if band not in band_names:
             raise HTTPException(
                 status_code=404,
                 detail={"code": "BAND_UNKNOWN", "message": f"未知缩放带：{band}"},
+            )
+        store = edit_store()
+        if store is not None:
+            return JSONResponse(
+                live_data.labels_geojson(config, store, band),
+                headers=live_data.NO_STORE,
             )
         path = build_dir / "data" / f"labels.{band}.geojson"
         if not path.is_file():

@@ -766,6 +766,17 @@ body.is-editing .label.is-clickable {
   color: var(--muted);
 }
 
+.attrs-fields {
+  display: grid;
+  gap: 5px;
+}
+
+.attrs-hint {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
 .form-label-line {
   display: flex;
   align-items: center;

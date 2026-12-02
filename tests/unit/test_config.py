@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from mapcreator.config import load_config
+from mapcreator.data.annotations import read_attrs_schema, validate_attrs
 from mapcreator.errors import ConfigurationError
 
 # docs/DATA_SPEC.md §8：28 个 kind 的 (rank, min_zoom, max_zoom)
@@ -108,6 +109,27 @@ def test_invalid_palette_color_reports_field_path(repo_root: Path, tmp_path: Pat
 
     assert excinfo.value.code == "CONFIG_INVALID"
     assert "palette.toml:surface.land" in excinfo.value.message
+
+
+def test_kind_attrs_schema_validation(repo_root: Path) -> None:
+    """attrs 按 kind 的 JSON Schema 子集校验：类型、范围、枚举、额外键。"""
+    config = load_config(repo_root)
+    city = config.kinds["city"]
+    assert city.attrs_schema is not None
+    schema = read_attrs_schema(config.root / city.attrs_schema)
+    assert schema is not None
+
+    assert validate_attrs({"population": 12000, "capital": True}, schema) == []
+    assert any("population" in item for item in validate_attrs({"population": -1}, schema))
+    assert any("population" in item for item in validate_attrs({"population": "很多"}, schema))
+    assert any("unknown" in item for item in validate_attrs({"unknown": 1}, schema))
+
+    school = config.kinds["school"]
+    assert school.attrs_schema is not None
+    empty = read_attrs_schema(config.root / school.attrs_schema)
+    assert empty is not None
+    assert validate_attrs({}, empty) == []
+    assert validate_attrs({"x": 1}, empty)
 
 
 def test_unknown_color_token_is_rejected(repo_root: Path, tmp_path: Path) -> None:

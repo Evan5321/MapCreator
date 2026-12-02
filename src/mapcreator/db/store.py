@@ -152,12 +152,12 @@ def upsert_annotation(
 ) -> Annotation:
     """插入或更新；旧 revision 冲突时抛 DataValidationError(REVISION_CONFLICT)。"""
     primaries = [name for name in annotation.names if name.is_primary]
-    if len(primaries) != 1:
+    if len(primaries) != (0 if annotation.label_mode == "none" and not annotation.names else 1):
         raise DataValidationError(
             code="PRIMARY_NAME_MISSING",
             message=f"标注 {annotation.id} 必须恰好有一个 is_primary=1 的名称",
             feature_id=annotation.id,
-            remediation="补上主名，并把其余名称标记为 role=alias",
+            remediation="补上主名，并把其余名称标记为 role=alias；无名称记录须使用 label_mode=none",
         )
     timestamp = (now or datetime.now(UTC)).isoformat(timespec="seconds")
     updated_at = _iso(annotation.updated_at) or timestamp
@@ -267,14 +267,23 @@ def soft_delete(
     _mutate_live(conn, annotation_id, revision, timestamp, "deleted_at = ?", timestamp)
 
 
-def restore(conn: sqlite3.Connection, annotation_id: str) -> None:
-    """恢复软删除的标注。"""
+def restore(conn: sqlite3.Connection, annotation_id: str, *, revision: int | None = None) -> None:
+    """恢复软删除的标注；API 传入 revision 时同时做冲突检查。"""
     row = conn.execute(
         "SELECT revision FROM annotation WHERE id = ? AND deleted_at IS NOT NULL",
         (annotation_id,),
     ).fetchone()
     if row is None:
         raise _not_found(annotation_id)
+    if revision is not None and int(row["revision"]) != revision:
+        raise DataValidationError(
+            code="REVISION_CONFLICT",
+            message=(
+                f"标注 {annotation_id} 的 revision 已过期：提交 {revision}，库中 {row['revision']}"
+            ),
+            feature_id=annotation_id,
+            remediation="重新读取最新 revision 后再提交",
+        )
     timestamp = datetime.now(UTC).isoformat(timespec="seconds")
     try:
         conn.execute("BEGIN")

@@ -6,6 +6,20 @@
 
 /**
  * @typedef {{
+ *   annotationId?: string | null,
+ *   names?: Array<{ name?: string, is_primary?: boolean }>,
+ *   kind?: string,
+ *   rank?: number,
+ *   labelMode?: string,
+ *   min_zoom?: number | null,
+ *   max_zoom?: number | null,
+ *   lon: number,
+ *   lat: number,
+ * }} DraftLabel
+ */
+
+/**
+ * @typedef {{
  *   id?: string | number,
  *   geometry: { coordinates: [number, number] },
  *   properties: {
@@ -14,6 +28,7 @@
  *     rank?: number,
  *     min_zoom?: number,
  *     max_zoom?: number,
+ *     draftOnly?: boolean,
  *   },
  * }} LabelFeature
  */
@@ -22,7 +37,7 @@
  * @param {import('maplibre-gl').Map} map
  * @param {{
  *   typography: Record<string, number[]>,
- *   kinds: Record<string, { color?: string, icon?: string | null }>,
+ *   kinds: Record<string, { color?: string, icon?: string | null, min_zoom?: number, max_zoom?: number }>,
  * }} world
  * @param {(band: string) => Promise<{ features: LabelFeature[] }>} loadBand
  * @param {{ onSelect?: (id: string) => void, getSelectedId?: () => string | null }} [options]
@@ -40,6 +55,10 @@ export function createLabelLayer(map, world, loadBand, options = {}) {
 
   /** @type {LabelFeature[]} */
   let features = [];
+  /** @type {Map<string, LabelFeature | null>} 编辑器覆盖：null 表示暂时隐藏。 */
+  const overrides = new Map();
+  /** @type {Set<string>} 上一次由草稿覆盖的标注 ID，用于删除后隐藏残留标签。 */
+  let appliedIds = new Set();
   /** @type {Set<string>} 被图层开关隐藏的 kind（DOM 标签跟随 WebGL 点层）。 */
   const hiddenKinds = new Set();
   /** @type {string | null} */
@@ -61,11 +80,33 @@ export function createLabelLayer(map, world, loadBand, options = {}) {
     /** @type {{ x: number, y: number, w: number, h: number }[]} */
     const taken = [];
     const kept = [];
-
+    /** @type {LabelFeature[]} */
+    const effective = [];
     for (const feature of features) {
+      const key = feature.id === undefined || feature.id === null ? null : String(feature.id);
+      if (key !== null && overrides.has(key)) {
+        const override = overrides.get(key);
+        if (override) effective.push(override);
+        continue;
+      }
+      effective.push(feature);
+    }
+    // 新建草稿不在构建标签集合里，补进来（否则保存后名字永远不显示）。
+    const known = new Set(features.map((feature) => String(feature.id)));
+    for (const [id, override] of overrides) {
+      if (override && !known.has(id)) effective.push(override);
+    }
+
+    for (const feature of effective) {
       const text = feature.properties.name || '';
       if (!text) continue;
       if (feature.properties.kind && hiddenKinds.has(feature.properties.kind)) continue;
+      if (feature.properties.draftOnly) {
+        const minZoom = feature.properties.min_zoom;
+        const maxZoom = feature.properties.max_zoom;
+        if (typeof minZoom === 'number' && zoom < minZoom) continue;
+        if (typeof maxZoom === 'number' && zoom > maxZoom) continue;
+      }
       const size = sizeFor(feature.properties.rank ?? 3, zoom);
       const point = map.project(feature.geometry.coordinates);
       const icon = feature.properties.kind
@@ -89,7 +130,7 @@ export function createLabelLayer(map, world, loadBand, options = {}) {
 
     const selectedId = options.getSelectedId?.() ?? null;
     const selected = selectedId
-      ? features.find(
+      ? effective.find(
           (feature) =>
             String(feature.id) === selectedId &&
             !(feature.properties.kind && hiddenKinds.has(feature.properties.kind)),
@@ -194,6 +235,55 @@ export function createLabelLayer(map, world, loadBand, options = {}) {
     },
     /** 测试钩子：立即重排一次 */
     refresh: place,
+    /**
+     * 用编辑器草稿覆盖标签坐标与文字；删除的草稿会隐藏原标签。
+     * @param {DraftLabel[]} drafts
+     */
+    applyDrafts: (drafts) => {
+      /** @type {Map<string, LabelFeature | null>} */
+      const next = new Map();
+      for (const draft of drafts ?? []) {
+        const id = draft?.annotationId ? String(draft.annotationId) : null;
+        if (!id) continue;
+        const names = Array.isArray(draft.names) ? draft.names : [];
+        const primary = names.find((item) => item.is_primary) ?? names[0];
+        const name = primary?.name ?? '';
+        if (!name || draft.labelMode === 'none') {
+          next.set(id, null);
+          continue;
+        }
+        const defaults = world.kinds[draft.kind ?? ''];
+        next.set(id, {
+          id,
+          geometry: { coordinates: [draft.lon, draft.lat] },
+          properties: {
+            name,
+            kind: draft.kind,
+            rank: draft.rank ?? 3,
+            min_zoom: draft.min_zoom ?? defaults?.min_zoom ?? null,
+            max_zoom: draft.max_zoom ?? defaults?.max_zoom ?? null,
+            draftOnly: true,
+          },
+        });
+      }
+      // 上一轮覆盖过、这一轮已删除的标注要隐藏，避免标签残留在旧位置。
+      for (const id of appliedIds) {
+        if (!next.has(id)) next.set(id, null);
+      }
+      overrides.clear();
+      appliedIds = new Set();
+      for (const [id, value] of next) {
+        overrides.set(id, value);
+        if (value) appliedIds.add(id);
+      }
+      schedule();
+    },
+    /** 退出编辑模式时恢复构建产物里的原始标签。 */
+    clearDrafts: () => {
+      overrides.clear();
+      appliedIds.clear();
+      place();
+    },
   };
 }
 

@@ -51,6 +51,7 @@ def test_health_and_world(tmp_path: Path) -> None:
     assert body["bounds"] == [9.95, 6.95, 14.55, 11.05]
     assert len(body["bands"]) == 6
     assert "city" in body["kinds"]
+    assert body["kinds"]["city"]["attrs_schema"]["properties"]["population"]["type"] == "integer"
     assert body["typography"]["1"] == [18, 20]
 
     data = client.get("/api/data/z0-3")

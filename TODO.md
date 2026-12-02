@@ -11,7 +11,7 @@
 | **M0 骨架与契约** | 仓库结构、CLI 骨架、config、schema、mini-world、`doctor`/`check`、Web 构建 | `doctor` 全绿；`check` 通过；`serve` 显示可缩放样例 | `[~]` |
 | **M1 浏览与分级标注** | 构建合并视图、MapLibre 页面、缩放带、点/线标注、碰撞、点选详情、URL 状态 | z0→z17 正常；标注按规则出现/消失；无控制台错误 | `[x]` |
 | **M2 搜索与 SQL** | FTS5/RTree、搜索 API/UI、只读 SQL、导入导出、dump/restore | 中/英/别名可搜（含 2 字词）；dump 往返一致 | `[x]` |
-| **M3 编辑器** | Terra Draw 点/线/面、属性表单、保存校验、撤销/重做、软删除 | 三类几何可增删改；非法输入被拒；刷新可见 | `[ ]` |
+| **M3 编辑器** | Terra Draw 点/线/面、属性表单、保存校验、撤销/重做、软删除 | 三类几何可增删改；非法输入被拒；刷新可见 | `[x]` |
 | **M4 交通与运维** | relation、地铁/公交线路与有序站点、QGIS 往返、批量导入、审计日志 | 5 站线路可渲染；往返不丢字段 | `[ ]` |
 | **M5 性能与分发** | 分片优化、简化、可选 PMTiles、性能基准、打包说明 | 性能预算达标；文档完整 | `[ ]` |
 
@@ -142,9 +142,9 @@
 - **Deps**：TASK-0007
 - **方案**：[`docs/CIV_ATLAS_UI_PORT.md`](docs/CIV_ATLAS_UI_PORT.md)
 
-### `[~]` TASK-0009 编辑器（阶段 A：编辑界面；阶段 B/C：落库）
+### `[x]` TASK-0009 编辑器（阶段 A 编辑界面；阶段 B/C 落库）
 
-> 分支约定：`feat/civ-atlas-ui` **只做 UI**——不写 TASK-0008 的搜索/只读 SQL，也不写后端写端点。本分支只做阶段 A。
+> 分支约定：阶段 A 在 `feat/civ-atlas-ui` 只做 UI；阶段 B/C 在 `feat/task-0009-editor-persistence` 接入写端点。
 
 **阶段 A（本分支，纯前端，2026-11-23 已完成）**：
 
@@ -160,9 +160,27 @@
 - **Deps**：TASK-0013
 - **视觉验证数据**：`worlds/metro`（地铁演示世界，已入库）可用 `uv run mapcreator build --root worlds/metro` 重建产物后观察绘制/标签；不属验收数据。
 
-**阶段 B（后续分支，临时库）**：dev-only 写端点（`serve --editable`）+ `var/editor-test/annotations.db`（跨重启保留、首次从构建播种）+ `var/editor-test/geometry/`；`world/annotations.db` 永不被打开。
+**阶段 B：临时库（2026-11-30 已完成）**：
 
-**阶段 C（后续分支，正式库）**：写 `world/annotations.db`；`revision` 409、软删除/恢复、几何引用 409、级联删除。
+- **Scope**：新增 `server/editing.py`（编辑存储：播种、全量读取、标注/几何写入、软删/恢复）与 `server/edit_routes.py`（`GET/POST/PATCH/DELETE /api/annotations`、`POST/DELETE /api/geometry`）；`serve --editable --editor-db var/editor-test/annotations.db`，默认路径 `var/editor-test/`；`world/annotations.db` 与 `world/geometry/` 拒绝作为目标。
+- **Acceptance**：
+  - [x] 首次启动从 `build/annotations.export.json` 播种标注、从 `build/unified.geojson` 播种几何；跨重启保留。
+  - [x] 进入编辑模式一次性 `GET /api/annotations` 载入全部标注与几何并注入 Terra Draw。
+  - [x] 保存即写临时库与 `var/editor-test/geometry/*.geojson`；刷新后仍在；`world/annotations.db` 修改时间不变。
+  - [x] 临时库路径不在 `var/` 或等于正式库时启动失败（`EDITOR_DB_OUTSIDE_VAR`）。
+
+**阶段 C：正式库（2026-11-30 已完成，待人类终端写库验收）**：
+
+- **Scope**：`serve --enable-edit` 复用同一写路径指向 `world/annotations.db`；前端按 `/api/health` 的 `edit` 决定保存/导出模式。
+- **Acceptance**：
+  - [x] `revision` 冲突返回 409 `REVISION_CONFLICT`，前端在属性表单就地显示且不覆盖。
+  - [x] 软删除/恢复（`DELETE /api/annotations/{id}?restore=true`）；删除两次确认，不物理删行。
+  - [x] 删除被引用几何返回 409 + 引用列表；`?cascade=true` 软删引用标注，恢复标注时一并还原几何。
+  - [x] 线/面几何按 kind 定位唯一图层，`dump_layer` 稳定排序 + 坐标 6 位小数 + 原子替换。
+  - [x] 点标注不建几何（D-015）；`label_mode=none` 允许无名称占位记录。
+  - [x] attrs 按 kind 的 `attrs_schema` 校验（`ATTRS_INVALID`），`/api/world` 暴露 schema；左栏属性表单按 schema 生成数字/布尔/枚举/数组字段，额外键保留 JSON 兜底。
+- **Evidence**：`tests/integration/test_editing.py` 7 项、`tests/unit/test_db.py` 无名称占位 1 项；Playwright 落库验收 41 项（`var/tmp/editor_persistence_e2e.py`，含线 PATCH、级联删除、缺主名与非法 attrs 拒绝）；详见 `docs/STATUS.md`。
+- **未验证**：Agent 未在人类终端写真实 `world/annotations.db`，正式库写入由人类按 `docs/EDITOR.md` §4 验收。
 
 - **Deps（B/C）**：TASK-0008
 - **方案**：[`docs/CIV_ATLAS_UI_PORT.md`](docs/CIV_ATLAS_UI_PORT.md)、[`docs/EDITOR.md`](docs/EDITOR.md)
@@ -224,7 +242,7 @@
 | `[ ]` 真实世界内容 | 地名、密度、首批地区 | M1 之后 | 需要人类提供数据或生成规则 |
 | `[x]` 图标集选型 | 视觉规格、许可证 | — | 已确认 **Maki（CC0）**，由 TASK-0015 落地 |
 | `[x]` 新增 kind（government） | 参考图有政府机构，现有 27 kind 未覆盖 | — | 已确认新增 `government`；商场复用 `market`；由 TASK-0015 同步 `DATA_SPEC`/schema |
-| `[ ]` 撤销历史持久化 | 是否跨会话保留 | M3 | 先只做会话内 |
+| `[x]` 撤销历史持久化 | 是否跨会话保留 | — | 已确认（2026-12-01）：**只做会话内**（快照栈上限 100），不落库 |
 | `[ ]` 多世界 | 是否支持切换 `world/` | 不阻塞 | 先假定单世界；`worlds/metro` 只是演示数据集，未开启多世界 |
 
 ## 与 v0.2 契约的编号映射

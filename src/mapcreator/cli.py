@@ -247,13 +247,26 @@ def serve(
     host: str = typer.Option("127.0.0.1", "--host", help="默认仅本机。"),
     port: int = typer.Option(8765, "--port"),
     dev: bool = typer.Option(False, "--dev"),
-    enable_edit: bool = typer.Option(False, "--enable-edit"),
+    enable_edit: bool = typer.Option(
+        False, "--enable-edit", help="写入正式库 world/annotations.db。"
+    ),
+    editable: bool = typer.Option(False, "--editable", help="写入 var/ 下的临时编辑库。"),
     enable_sql: bool = typer.Option(False, "--enable-sql"),
-    db: Path | None = typer.Option(None, "--db", help="标注库路径（默认 world/annotations.db）。"),
+    root: Path | None = typer.Option(
+        None, "--root", help="世界数据目录（默认 <仓库根>/world），与 build --root 一致。"
+    ),
+    db: Path | None = typer.Option(None, "--db", help="标注库路径（默认 <root>/annotations.db）。"),
+    editor_db: Path | None = typer.Option(None, "--editor-db", help="临时编辑库路径。"),
 ) -> None:
     """启动本地应用（默认 http://127.0.0.1:8765）。"""
     from .server import app as server_app
 
+    if editor_db is not None and not editable:
+        typer.secho("--editor-db 只能与 --editable 一起使用", fg="red", err=True)
+        raise typer.Exit(code=2)
+    if editable and db is not None:
+        typer.secho("--editable 使用 --editor-db，不能同时指定 --db", fg="red", err=True)
+        raise typer.Exit(code=2)
     typer.echo(f"MapCreator → http://{host}:{port}")
     try:
         server_app.run(
@@ -261,8 +274,10 @@ def serve(
             port,
             dev=dev,
             enable_edit=enable_edit,
+            editable=editable,
             enable_sql=enable_sql,
-            db_path=db,
+            data_root=root,
+            db_path=editor_db if editable else db,
         )
     except MapCreatorError as exc:
         typer.secho(json.dumps(exc.to_dict(), ensure_ascii=False), fg="red", err=True)
