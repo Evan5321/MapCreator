@@ -7,6 +7,19 @@
 const LANG_PATTERN = /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$/;
 
 /**
+ * `schemas/kinds/*.schema.json` 中本项目实际使用的约束子集。
+ * @typedef {{
+ *   type?: 'integer' | 'number' | 'boolean' | 'string' | 'array',
+ *   enum?: (string | number)[],
+ *   minimum?: number,
+ *   maximum?: number,
+ *   pattern?: string,
+ *   items?: AttrRule,
+ *   uniqueItems?: boolean,
+ * }} AttrRule
+ */
+
+/**
  * @typedef {{
  *   key: string,
  *   terraId: string | number | null,
@@ -21,6 +34,11 @@ const LANG_PATTERN = /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$/;
  *   attrs: Record<string, unknown>,
  *   labelMode: 'point' | 'line' | 'none',
  *   origin: 'draft' | 'existing',
+ *   revision: number,
+ *   parentId: string | null,
+ *   icon: string | null,
+ *   persisted: boolean,
+ *   geometryProperties: Record<string, unknown> | null,
  *   lon: number,
  *   lat: number,
  * }} Draft
@@ -28,10 +46,19 @@ const LANG_PATTERN = /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$/;
 
 /**
  * @param {{
- *   world: { world: { default_lang: string, languages: string[] }, kinds: Record<string, { rank?: number }> },
- *   onSave: (draft: Draft) => void,
+ *   world: {
+ *     world: { default_lang: string, languages: string[] },
+ *     kinds: Record<string, {
+ *       rank?: number,
+ *       attrs_schema?: {
+ *         properties?: Record<string, AttrRule>,
+ *         additionalProperties?: boolean,
+ *       } | null,
+ *     }>,
+ *   },
+ *   onSave: (draft: Draft) => void | Promise<void>,
  *   onCancel: (draft: Draft, meta: { isNew: boolean }) => void,
- *   onDelete: (draft: Draft) => void,
+ *   onDelete: (draft: Draft) => void | Promise<void>,
  * }} options
  */
 export function createInspector({ world, onSave, onCancel, onDelete }) {
@@ -103,11 +130,24 @@ export function createInspector({ world, onSave, onCancel, onDelete }) {
   description.placeholder = '可选描述';
   const descriptionField = field('描述', description, 'description');
 
-  const attrs = document.createElement('textarea');
-  attrs.className = 'form-control code';
-  attrs.rows = 4;
-  attrs.placeholder = '{"population": 12000}';
-  const attrsField = field('attrs（JSON 对象）', attrs, 'attrs');
+  const attrsFields = document.createElement('div');
+  attrsFields.className = 'attrs-fields';
+
+  const attrsExtra = document.createElement('textarea');
+  attrsExtra.className = 'form-control code';
+  attrsExtra.rows = 3;
+  attrsExtra.placeholder = '{"extra_key": "value"}';
+
+  const attrsHint = document.createElement('p');
+  attrsHint.className = 'attrs-hint';
+  attrsHint.hidden = true;
+
+  const attrsField = document.createElement('div');
+  attrsField.className = 'form-field';
+  const attrsLabel = document.createElement('span');
+  attrsLabel.className = 'form-label';
+  attrsLabel.textContent = '业务属性';
+  attrsField.append(attrsLabel, attrsFields, attrsHint, attrsExtra, errorNode('attrs'));
 
   const actions = document.createElement('div');
   actions.className = 'form-actions';
@@ -124,6 +164,7 @@ export function createInspector({ world, onSave, onCancel, onDelete }) {
   deleteButton.className = 'ghost-button danger';
   deleteButton.textContent = '删除';
   actions.append(saveButton, cancelButton, deleteButton);
+  const saveError = errorNode('save');
 
   form.append(
     kindField.wrap,
@@ -131,13 +172,21 @@ export function createInspector({ world, onSave, onCancel, onDelete }) {
     rankField.wrap,
     zoomField.wrap,
     descriptionField.wrap,
-    attrsField.wrap,
+    attrsField,
     actions,
+    saveError,
   );
   element.append(empty, form);
 
   /** @type {{ draft: Draft, isNew: boolean } | null} */
   let state = null;
+  /** 当前 attrs 字段按哪个 kind 的 schema 渲染（切换 kind 时用它解析旧值）。 */
+  let renderedKind = '';
+
+  kindSelect.addEventListener('change', () => {
+    const collected = collectAttrs();
+    renderAttrsFields(kindSelect.value, collected.error ? {} : collected.attrs);
+  });
 
   cancelButton.addEventListener('click', () => {
     if (!state) return;
@@ -145,14 +194,19 @@ export function createInspector({ world, onSave, onCancel, onDelete }) {
   });
   deleteButton.addEventListener('click', () => {
     if (!state) return;
-    onDelete(clone(state.draft));
+    const draft = clone(state.draft);
+    clearErrors();
+    setDisabled(true);
+    Promise.resolve(onDelete(draft))
+      .catch((error) => setError('save', errorMessage(error)))
+      .finally(() => setDisabled(false));
   });
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    save();
+    void save();
   });
 
-  function save() {
+  async function save() {
     if (!state) return;
     clearErrors();
 
@@ -165,7 +219,8 @@ export function createInspector({ world, onSave, onCancel, onDelete }) {
     next.min_zoom = minRaw ? Number(minRaw) : null;
     next.max_zoom = maxRaw ? Number(maxRaw) : null;
     next.description = description.value.trim();
-    next.attrs = readAttrs(attrs);
+    const collected = collectAttrs();
+    next.attrs = collected.attrs;
 
     let failed = false;
     if (!next.kind) {
@@ -201,14 +256,27 @@ export function createInspector({ world, onSave, onCancel, onDelete }) {
       setError('zoom', 'min_zoom 不能大于 max_zoom');
       failed = true;
     }
-    if (next.attrs === null) {
-      setError('attrs', 'attrs 必须是 JSON 对象');
+    if (collected.error) {
+      setError('attrs', collected.error);
       failed = true;
+    } else {
+      const problem = validateAttrs(next.attrs, schemaOf(next.kind));
+      if (problem) {
+        setError('attrs', problem);
+        failed = true;
+      }
     }
     if (failed) return;
 
     next.names = named.map((item) => ({ ...item, name: item.name.trim() }));
-    onSave(next);
+    setDisabled(true);
+    try {
+      await onSave(next);
+    } catch (error) {
+      setError('save', errorMessage(error));
+    } finally {
+      setDisabled(false);
+    }
   }
 
   /** @returns {{ lang: string, name: string, role: string, is_primary: boolean }[]} */
@@ -225,6 +293,205 @@ export function createInspector({ world, onSave, onCancel, onDelete }) {
       items.push({ lang, name, role: 'name', is_primary: isPrimary });
     }
     return items;
+  }
+
+  /** @param {string} kind @returns {{ properties?: Record<string, AttrRule>, additionalProperties?: boolean } | null} */
+  function schemaOf(kind) {
+    return world.kinds[kind]?.attrs_schema ?? null;
+  }
+
+  /**
+   * 按 kind 的 attrs_schema 生成字段；未声明的键放进「其他属性」JSON 兜底。
+   * @param {string} kind
+   * @param {Record<string, unknown>} values
+   */
+  function renderAttrsFields(kind, values) {
+    renderedKind = kind;
+    const schema = schemaOf(kind);
+    const properties = schema?.properties ?? {};
+    attrsFields.replaceChildren();
+    for (const [key, rule] of Object.entries(properties)) {
+      const row = document.createElement('label');
+      row.className = 'form-row';
+      const label = document.createElement('span');
+      label.className = 'form-label';
+      label.textContent = key;
+      row.append(label, buildAttrControl(key, rule, values[key]));
+      attrsFields.appendChild(row);
+    }
+    const extras = Object.fromEntries(
+      Object.entries(values).filter(([key]) => !(key in properties)),
+    );
+    const hasExtras = Object.keys(extras).length > 0;
+    attrsExtra.value = hasExtras ? JSON.stringify(extras, null, 2) : '';
+    const allowExtra = schema === null || schema.additionalProperties !== false;
+    attrsExtra.hidden = !allowExtra && !hasExtras;
+    attrsHint.hidden = Object.keys(properties).length > 0 || !attrsExtra.hidden;
+  }
+
+  /**
+   * @param {string} key
+   * @param {AttrRule} rule
+   * @param {unknown} value
+   * @returns {HTMLInputElement | HTMLSelectElement}
+   */
+  function buildAttrControl(key, rule, value) {
+    if (Array.isArray(rule.enum)) {
+      const select = document.createElement('select');
+      select.className = 'form-control';
+      select.dataset.attrKey = key;
+      select.dataset.attrType = 'enum';
+      select.appendChild(new Option('（未设置）', ''));
+      for (const item of rule.enum) select.appendChild(new Option(String(item), String(item)));
+      select.value = value === undefined || value === null ? '' : String(value);
+      return select;
+    }
+    if (rule.type === 'boolean') {
+      const select = document.createElement('select');
+      select.className = 'form-control';
+      select.dataset.attrKey = key;
+      select.dataset.attrType = 'boolean';
+      select.append(
+        new Option('（未设置）', ''),
+        new Option('true', 'true'),
+        new Option('false', 'false'),
+      );
+      select.value = value === true ? 'true' : value === false ? 'false' : '';
+      return select;
+    }
+    const input = document.createElement('input');
+    input.className = 'form-control';
+    input.dataset.attrKey = key;
+    if (rule.type === 'integer' || rule.type === 'number') {
+      input.type = 'number';
+      input.step = rule.type === 'integer' ? '1' : 'any';
+      if (typeof rule.minimum === 'number') input.min = String(rule.minimum);
+      if (typeof rule.maximum === 'number') input.max = String(rule.maximum);
+      input.dataset.attrType = rule.type;
+    } else if (rule.type === 'array') {
+      input.type = 'text';
+      input.placeholder = '逗号分隔';
+      input.dataset.attrType = 'array';
+      input.value = Array.isArray(value) ? value.join(', ') : '';
+      return input;
+    } else {
+      input.type = 'text';
+      input.dataset.attrType = 'string';
+      if (typeof rule.pattern === 'string') input.placeholder = rule.pattern;
+    }
+    input.value = value === undefined || value === null ? '' : String(value);
+    return input;
+  }
+
+  /** @returns {{ attrs: Record<string, unknown>, error: string | null }} */
+  function collectAttrs() {
+    /** @type {Record<string, unknown>} */
+    const attrs = {};
+    const properties = schemaOf(renderedKind)?.properties ?? {};
+    for (const control of attrsFields.querySelectorAll('[data-attr-key]')) {
+      if (!(control instanceof HTMLInputElement || control instanceof HTMLSelectElement)) continue;
+      const key = control.dataset.attrKey;
+      const type = control.dataset.attrType;
+      if (!key) continue;
+      const raw = control.value.trim();
+      if (raw === '') continue;
+      if (type === 'boolean') {
+        attrs[key] = raw === 'true';
+      } else if (type === 'integer' || type === 'number') {
+        attrs[key] = Number(raw);
+      } else if (type === 'array') {
+        attrs[key] = raw
+          .split(',')
+          .map((part) => part.trim())
+          .filter(Boolean);
+      } else if (type === 'enum') {
+        const options = properties[key]?.enum ?? [];
+        attrs[key] = options.find((item) => String(item) === raw) ?? raw;
+      } else {
+        attrs[key] = raw;
+      }
+    }
+    const extraRaw = attrsExtra.hidden ? '' : attrsExtra.value.trim();
+    if (extraRaw) {
+      try {
+        const parsed = JSON.parse(extraRaw);
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          return { attrs, error: '其他属性必须是 JSON 对象' };
+        }
+        Object.assign(attrs, parsed);
+      } catch {
+        return { attrs, error: '其他属性不是合法 JSON' };
+      }
+    }
+    return { attrs, error: null };
+  }
+
+  /**
+   * @param {Record<string, unknown>} attrs
+   * @param {{ properties?: Record<string, AttrRule>, additionalProperties?: boolean } | null} schema
+   * @returns {string | null}
+   */
+  function validateAttrs(attrs, schema) {
+    if (!schema) return null;
+    const properties = schema.properties ?? {};
+    if (schema.additionalProperties === false) {
+      const extra = Object.keys(attrs).filter((key) => !(key in properties));
+      if (extra.length > 0) return `该 kind 不允许属性：${extra.join('、')}`;
+    }
+    for (const [key, rule] of Object.entries(properties)) {
+      if (!(key in attrs)) continue;
+      const problem = validateAttrValue(attrs[key], rule, key);
+      if (problem) return problem;
+    }
+    return null;
+  }
+
+  /**
+   * @param {unknown} value
+   * @param {AttrRule} rule
+   * @param {string} where
+   * @returns {string | null}
+   */
+  function validateAttrValue(value, rule, where) {
+    if (rule.type === 'integer' && !Number.isInteger(value)) return `${where} 必须是整数`;
+    if (rule.type === 'number' && (typeof value !== 'number' || !Number.isFinite(value))) {
+      return `${where} 必须是数字`;
+    }
+    if (rule.type === 'boolean' && typeof value !== 'boolean') return `${where} 必须是布尔值`;
+    if (rule.type === 'string') {
+      if (typeof value !== 'string') return `${where} 必须是字符串`;
+      if (typeof rule.pattern === 'string') {
+        try {
+          if (!new RegExp(rule.pattern).test(value)) return `${where} 不匹配 ${rule.pattern}`;
+        } catch {
+          return `${where} 的 schema 正则非法`;
+        }
+      }
+    }
+    if (rule.type === 'array') {
+      if (!Array.isArray(value)) return `${where} 必须是数组`;
+      if (rule.items?.type === 'string' && value.some((item) => typeof item !== 'string')) {
+        return `${where} 的元素必须是字符串`;
+      }
+      if (
+        rule.uniqueItems &&
+        new Set(value.map((item) => JSON.stringify(item))).size !== value.length
+      ) {
+        return `${where} 的元素必须唯一`;
+      }
+    }
+    if (Array.isArray(rule.enum) && !rule.enum.includes(/** @type {string | number} */ (value))) {
+      return `${where} 必须是 ${rule.enum.join(' / ')} 之一`;
+    }
+    if (typeof value === 'number') {
+      if (typeof rule.minimum === 'number' && value < rule.minimum) {
+        return `${where} 不能小于 ${rule.minimum}`;
+      }
+      if (typeof rule.maximum === 'number' && value > rule.maximum) {
+        return `${where} 不能大于 ${rule.maximum}`;
+      }
+    }
+    return null;
   }
 
   /**
@@ -282,10 +549,7 @@ export function createInspector({ world, onSave, onCancel, onDelete }) {
     minZoom.value = draft.min_zoom === null ? '' : String(draft.min_zoom);
     maxZoom.value = draft.max_zoom === null ? '' : String(draft.max_zoom);
     description.value = draft.description ?? '';
-    attrs.value =
-      draft.attrs && Object.keys(draft.attrs).length > 0
-        ? JSON.stringify(draft.attrs, null, 2)
-        : '';
+    renderAttrsFields(draft.kind, draft.attrs ?? {});
     clearErrors();
     form.hidden = false;
     empty.hidden = true;
@@ -376,19 +640,14 @@ function numberInput(name, placeholder) {
 }
 
 /**
- * @param {HTMLTextAreaElement} textarea
- * @returns {Record<string, unknown> | null}
+ * @param {unknown} error
  */
-function readAttrs(textarea) {
-  const raw = textarea.value.trim();
-  if (!raw) return {};
-  try {
-    const parsed = JSON.parse(raw);
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-    return parsed;
-  } catch {
-    return null;
+function errorMessage(error) {
+  if (error instanceof Error) {
+    const detail = /** @type {{ detail?: { message?: string } }} */ (error).detail;
+    return detail?.message ?? error.message;
   }
+  return String(error);
 }
 
 /**

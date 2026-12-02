@@ -6,7 +6,7 @@
 
 import 'maplibre-gl/dist/maplibre-gl.css';
 
-import { getAnnotation } from './api.js';
+import { getAnnotation, getHealth } from './api.js';
 import { createEditor } from './editor.js';
 import { bandForZoom, initMap } from './map.js';
 import { createSearch } from './search.js';
@@ -67,6 +67,7 @@ async function bootstrap() {
   try {
     const initial = parseHash();
     app.lang = initial?.params.get('lang') ?? null;
+    const health = await getHealth();
 
     const { map, world, labels, pointLayers } = await initMap(
       document.getElementById('map'),
@@ -104,11 +105,21 @@ async function bootstrap() {
     const editor = createEditor({
       map,
       world,
+      persistent: health.edit === true,
       onStatus: (text) => shell.setStatus(text),
       onProbe: (state) => {
         app.mode = state.enabled ? 'edit' : 'browse';
         app.tool = state.tool;
         app.draftCount = state.draftCount;
+      },
+      onDrafts: (drafts) => {
+        if (!drafts) {
+          labels.clearDrafts();
+          // 退出编辑后重新拉取标签分片：可编辑服务由编辑库实时生成。
+          void labels.setBand(app.band).then(() => shell.setAnnotations(labels.list()));
+          return;
+        }
+        labels.applyDrafts(drafts);
       },
       onSelection: (draft) => {
         if (!draft) {
@@ -271,9 +282,19 @@ async function bootstrap() {
     /**
      * @param {'browse' | 'edit'} mode
      */
-    function setMode(mode) {
+    async function setMode(mode) {
       if (mode === 'edit') {
-        editor.enable();
+        if (modeButton) modeButton.disabled = true;
+        try {
+          await editor.enable();
+        } catch (error) {
+          void editor.disable();
+          const message = error instanceof Error ? error.message : String(error);
+          shell.setStatus(`无法进入编辑模式：${message}`);
+          return;
+        } finally {
+          if (modeButton) modeButton.disabled = false;
+        }
         shell.setMode('edit');
         app.mode = 'edit';
         if (modeButton) modeButton.textContent = '退出编辑';
@@ -281,7 +302,8 @@ async function bootstrap() {
         updateStatus();
         return;
       }
-      editor.disable();
+      const exited = await editor.disable();
+      if (!exited) return;
       shell.setMode('browse');
       app.mode = 'browse';
       if (modeButton) modeButton.textContent = '进入编辑';
@@ -290,7 +312,7 @@ async function bootstrap() {
     }
 
     modeButton?.addEventListener('click', () => {
-      setMode(editor.isEnabled() ? 'browse' : 'edit');
+      void setMode(editor.isEnabled() ? 'browse' : 'edit');
     });
     exportButton?.addEventListener('click', () => editor.exportDownload());
 
@@ -302,6 +324,11 @@ async function bootstrap() {
     });
 
     app.ready = true;
+    // 测试探针：地理坐标 → 屏幕坐标（拖拽 E2E 断言用）。
+    app.project = (/** @type {[number, number]} */ lngLat) => {
+      const point = map.project(lngLat);
+      return { x: point.x, y: point.y };
+    };
     // 测试探针：编辑器状态与导出内容（E2E 断言用）。
     app.editorProbe = () => editor.probe();
     app.exportPayload = () => editor.exportPayload();

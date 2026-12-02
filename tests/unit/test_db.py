@@ -89,6 +89,20 @@ def test_missing_primary_name_is_rejected(conn: sqlite3.Connection) -> None:
     assert getattr(excinfo.value, "code", None) == "PRIMARY_NAME_MISSING"
 
 
+def test_unlabeled_none_annotation_allows_no_names(conn: sqlite3.Connection) -> None:
+    annotation = Annotation(
+        id="anno.station.placeholder_01",
+        kind="station",
+        label_mode="none",
+        lon=12,
+        lat=8.5,
+        names=[],
+    )
+    stored = repo.upsert_annotation(conn, annotation)
+    assert stored.names == []
+    assert stored.label_mode == "none"
+
+
 def test_primary_name_unique_index(conn: sqlite3.Connection) -> None:
     repo.upsert_annotation(conn, make_annotation("anno.city.silverrun", zh="银流城"))
     with pytest.raises(sqlite3.IntegrityError):

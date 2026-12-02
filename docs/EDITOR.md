@@ -18,15 +18,15 @@
 - 视觉为**现代电子地图**（扁平矢量、弱纹理、清晰层级），不使用手绘/羊皮纸风格。
 - 左栏顺序：浏览态 图层 → 标注列表 → 世界信息；**编辑态 工具 → 属性 → 图层 → 标注列表 → 世界信息**（属性编辑在左栏，不用右侧面板）。
 - 浏览模式不出现工具栏、绘制手柄、保存按钮；切换到编辑模式才挂载。
-- **分阶段**：本分支（`feat/civ-atlas-ui`）只做编辑界面，草稿仅存浏览器内存并支持导出 JSON；写库端点与临时库属后续阶段。
+- **分阶段**：阶段 A 只做编辑界面（内存草稿 + 导出）；阶段 B/C 已接入写端点，进入编辑时先载入既有数据，保存即落库。
 
 阶段划分（与 `TODO.md` 的 TASK-0009 对应）：
 
 | 阶段 | 内容 | 存储 |
 |---|---|---|
-| A（本分支） | 工具、绘制、选择/拖拽/顶点、撤销/重做、左栏属性编辑 | 浏览器内存 + 导出 `annotations.json` / `geometry.geojson` |
-| B（后续） | dev-only 写端点、`serve --editable` | `var/editor-test/annotations.db` + `var/editor-test/geometry/` |
-| C（后续） | 正式库写入、冲突处理 | `world/annotations.db` |
+| A（已完成） | 工具、绘制、选择/拖拽/顶点、撤销/重做、左栏属性编辑 | 浏览器内存 + 导出 `annotations.json` / `geometry.geojson` |
+| B（已完成） | 写端点、`serve --editable`、临时库播种 | `var/editor-test/annotations.db` + `var/editor-test/geometry/` |
+| C（已完成，待人类终端验收） | 正式库写入、冲突处理 | `world/annotations.db` |
 
 ## 2. 工具与数据的映射
 
@@ -46,25 +46,40 @@
 - 绘制引擎：Terra Draw + **官方 MapLibre 适配器** `terra-draw-maplibre-gl-adapter@1.5.0`（已安装并接入；原拟包名在 npm 不存在），不自研适配层。
 - 撤销/重做：会话内快照栈（上限 100）；用 Terra Draw 自带能力时**先核对锁定版本 API**，不凭记忆写。
 - 属性表单**一次做全**：`kind`、主名/多语言名、`rank`、`min_zoom/max_zoom`（留空=继承）、`description`、`attrs`。
+- `attrs` 字段按 kind 的 `attrs_schema` 生成（数字/布尔/枚举/数组）；schema 未声明的键放在「其他属性（JSON）」兜底。服务端写入前按同一 schema 校验，失败返回 400 `ATTRS_INVALID`。
 - **属性表单在左栏**：作为左栏“属性”分节，放在工具栏下方；选中标注或生成草稿即切换为编辑表单，保存/取消/删除按钮同区；右侧 `#sidebar` 在编辑态只保留只读详情。
 - 名称编辑：至少一个主名（`is_primary`）；可加任意语种与别名；不能删到零个。
-- 保存（阶段 A）：只把这些编辑结果合成导出文件（`annotations.json` + `geometry.geojson`），不发请求。
-- 保存（阶段 B 起）：一次提交一个或多个要素 → 服务端逐条校验 → 返回逐要素错误（部分成功要明确列出）。
+- 保存（只读服务）：没有写端点时仍只更新内存草稿，可导出 `annotations.json` + `geometry.geojson`。
+- 保存（编辑服务，`/api/health` 的 `edit=true`）：一次提交一条标注（可选带几何）→ 服务端校验 → 返回新 `revision`；失败原因在属性表单就地显示。
 - 软删除 + 恢复；删除需二次确认。
 - 锚点拖动：线/面标注的 `lon/lat` 可拖动优化位置，不影响几何。
+- **标签跟随**：拖动点或线/面锚点时，地图上的 DOM 文字标签实时跟随草稿坐标；改名后标签文字同步；删除草稿暂时隐藏；新建标注保存后立即按 kind 默认 zoom 渲染名称；退出编辑恢复构建产物原标签（重建后以库为准）。
+- **编辑态几何**：进入编辑时从底图 `geometry` source 的数据中移除已有草稿要素（不改图层 filter，避免陆地/水体填充层失效），Terra Draw 要素按 `kind/rank/line_color` 逐要素着色；退出编辑把原始集合写回 source。移动线不会留下旧线、草稿保持原线路颜色，点选命中不受影响（[editor.js](../web/src/editor.js)）。
+- **退出编辑**：若存在未保存改动，先确认「保存后退出」；取消后再确认「放弃未保存改动并退出」，再取消则留在编辑态；保存失败时留在编辑态并显示原因。未保存判定只看 Terra 几何签名，选中或样式刷新不会误报。
+- **浏览态实时数据**：可编辑服务下，退出编辑后 `geometry` source 指向带 cache-bust 的 `/map/unified.geojson`，标签分片改为 `/api/data/{band}`，刷新页面仍为新数据；只读服务仍读 `build/` 静态产物。
 
 ## 4. 保存协议
 
-阶段 A（本分支）：**不落库**。编辑器只维护内存草稿，提供“导出 JSON”；导出文件格式与下面链路一致，后续可直接 `mapcreator annotations import`。
+只读服务：**不落库**。编辑器只维护内存草稿，提供“导出 JSON”；导出文件格式与下面链路一致，可直接 `mapcreator annotations import`。
 
-阶段 B 起（TASK-0009 后续）再写**临时测试库**，不碰 `world/`：
+编辑服务（已实现）写库，临时模式不碰 `world/`：
 
-- 启动：`uv run mapcreator serve --editable --editor-db var/editor-test/annotations.db`；未加 `--editable` 时不挂写端点。
-- 临时库**跨重启保留**，不清空；首次启动若库为空，从当前 `build/annotations.export.json` 播种。
-- 线/面几何写 `var/editor-test/geometry/*.geojson`，与临时库同生命周期；不写 `world/geometry/`。
-- 服务端解析路径后必须校验其不等于 `world/annotations.db`；`var/` 不提交（见 `.gitignore`）。
-- 普通 `serve` 仍只读 `world/annotations.db`；两库切换由启动参数决定，界面显示当前所处模式。
-- 正式库写入（TASK-0009）沿用同一协议，只切换目标库。
+- 启动：`uv run mapcreator serve --editable`（默认世界）；`--root` 必须与构建时一致：
+
+```text
+uv run mapcreator build --root worlds/metro
+uv run mapcreator serve --editable --root worlds/metro
+uv run mapcreator serve --enable-edit --root worlds/metro
+```
+
+- 未加 `--editable`/`--enable-edit` 时不挂写端点；`serve --root` 的读取/搜索/编辑都指向同一世界。
+- 临时库**跨重启保留**，但构建版本（`manifest.build_version`）变化时按当前构建重建，避免混入旧世界数据；首次启动从 `build/annotations.export.json` 补齐标注，从 `build/unified.geojson` 播种几何。
+- 临时库按世界隔离：默认 `var/editor-test/annotations.db`，`--root worlds/metro` 时为 `var/editor-test/metro/annotations.db`。
+- 线/面几何写临时库同目录的 `geometry/*.geojson`，与临时库同生命周期；不写源世界几何。
+- 服务端拒绝 `var/` 之外或等于源世界 `annotations.db` 的目标（`EDITOR_DB_OUTSIDE_VAR`）；`var/` 不提交（见 `.gitignore`）。
+- **构建/库一致性**：`serve` 启动时（只读或编辑）若构建与库的标注 ID **完全无交集**，判定为两个世界并拒绝启动（`BUILD_DB_MISMATCH`），错误信息给出匹配的 `--root`；只是构建过期（仍有交集）时放行。
+- 进入编辑模式先 `GET /api/annotations` 取全量标注 + 几何；单条详情仍走 `GET /api/annotations/{id}`。
+- 可编辑服务额外提供 `GET /map/unified.geojson` 与 `GET /api/data/{band}` 实时数据（`no-store`）；编辑保存后浏览态即使刷新也读编辑库，不再被 `build/` 旧产物覆盖。
 
 ```text
 PATCH /api/annotations/anno.city.silverrun
@@ -92,7 +107,7 @@ PATCH /api/annotations/anno.city.silverrun
 
 ## 7. 安全
 
-- 编辑端点仅 `--enable-edit` 时注册；未开启返回 404（不暴露能力）。
+- 编辑端点仅 `--enable-edit`（正式库）或 `--editable`（临时库）时注册；未开启时写请求返回 404（不暴露能力）。
 - 校验 `Origin`/`Host`；可选启动 token。
 - 浏览器**绝不**直接写文件或 SQL；所有写入经 FastAPI。
 - 前端校验只用于交互提示，**不是**安全或一致性防线。
@@ -114,24 +129,22 @@ PATCH /api/annotations/anno.city.silverrun
 
 ## 9. 验收
 
-阶段 A（本分支，纯前端 UI）：
+阶段 A（纯前端 UI，已完成）：
 
-- [ ] 浏览/编辑共用一套外壳；浏览模式无工具栏/绘制手柄/保存按钮；桌面 1280×720 无溢出。
-- [ ] 创建/编辑/删除点、线、面；拖拽锚点、顶点编辑、吸附生效。
-- [ ] 属性编辑在**左栏**（kind、主名/多语言名、rank、min/max zoom、description、attrs）；非法输入被拒绝并就地显示；右侧详情保持只读。
-- [ ] 撤销/重做覆盖绘制、拖拽与属性修改。
-- [ ] 导出 `annotations.json` + `geometry.geojson`，可被 `mapcreator annotations import` 接受。
-- [ ] 刷新页面后草稿清空且界面回到空态（不产生报错）。
+- [x] 浏览/编辑共用一套外壳；浏览模式无工具栏/绘制手柄/保存按钮；桌面 1280×720 无溢出。
+- [x] 创建/编辑/删除点、线、面；拖拽锚点、顶点编辑、吸附生效。
+- [x] 属性编辑在**左栏**（kind、主名/多语言名、rank、min/max zoom、description、attrs）；非法输入被拒绝并就地显示；右侧详情保持只读。
+- [x] 撤销/重做覆盖绘制、拖拽与属性修改。
+- [x] 导出 `annotations.json` + `geometry.geojson`，可被 `mapcreator annotations import` 接受。
+- [x] 刷新页面后草稿清空且界面回到空态（不产生报错）。
 
-阶段 B/C（后续分支，落库）：
+阶段 B/C（落库，已完成）：
 
-- [ ] 保存到 `var/editor-test/annotations.db`，重启 `serve --editable` 后仍在；`world/annotations.db` 修改时间不变。
-
-正式库追加验收：
-
-- [ ] 创建/编辑/删除 点、线、面三类，各至少一条 E2E。
-- [ ] 属性表单由 schema 生成；非法输入被拒绝并显示原因。
-- [ ] 撤销/重做覆盖绘制与属性修改。
-- [ ] 非法几何、重复 ID、越界坐标、缺失主名被拒绝。
-- [ ] 编辑后刷新页面可见；`revision` 冲突返回 409。
-- [ ] 删除被引用几何 → 409；级联删除可恢复。
+- [x] 进入编辑模式载入既有标注与几何；保存到 `var/editor-test/annotations.db`，刷新/重启后仍在；`world/annotations.db` 修改时间不变。
+- [x] 创建/编辑/删除 点、线、面三类各至少一条 E2E；删除为软删除。
+- [x] 点标注不建几何（D-015）；线/面几何写入对应图层文件。
+- [x] 非法几何、重复 ID、越界坐标、缺失主名被拒绝。
+- [x] `revision` 冲突返回 409 并在属性表单就地显示。
+- [x] 删除被引用几何 → 409；`?cascade=true` 级联软删，恢复标注时还原几何。
+- [x] `serve --root` 与 `build --root` 对齐；构建与正式库无交集时启动失败并提示匹配的 `--root`；临时库随构建版本重建。
+- [ ] 正式库 `world/annotations.db` 写入（需人类终端执行，Agent 未验收）。

@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -221,8 +222,25 @@ def _to_shapely(feature: GeometryFeature) -> Any:
 
 
 def dump_layer(path: Path, features: list[GeometryFeature]) -> None:
-    """写回：一个要素一行、稳定排序、固定缩进（TASK-0005）。"""
-    raise NotImplementedError(TASK)
+    """原子写回：ID 稳定排序、坐标 6 位小数、一个要素一行、固定缩进。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["{", '  "type": "FeatureCollection",', f'  "name": {json.dumps(path.stem)},']
+    ordered = sorted((normalize(feature) for feature in features), key=lambda feature: feature.id)
+    if ordered:
+        lines.append('  "features": [')
+        for index, feature in enumerate(ordered):
+            payload = json.dumps(
+                feature.model_dump(), ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            )
+            suffix = "," if index + 1 < len(ordered) else ""
+            lines.append(f"    {payload}{suffix}")
+        lines.append("  ]")
+    else:
+        lines.append('  "features": []')
+    lines.append("}")
+    temporary = path.with_suffix(f"{path.suffix}.tmp")
+    temporary.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    os.replace(temporary, path)
 
 
 def kind_of(feature: GeometryFeature, kinds: dict[str, KindDef]) -> KindDef:

@@ -19,11 +19,14 @@ export async function request(path, init) {
   const isJson = (response.headers.get('content-type') || '').includes('json');
   const body = isJson ? await response.json() : await response.text();
   if (!response.ok) {
-    const error = new Error(`HTTP ${response.status}`);
+    const detail = body?.detail ?? body;
+    const error = new Error(detail?.message ?? `HTTP ${response.status}`);
     // @ts-ignore -- 附加结构化信息
-    error.code = body?.code ?? 'HTTP_ERROR';
+    error.code = detail?.code ?? 'HTTP_ERROR';
     // @ts-ignore
-    error.detail = body;
+    error.status = response.status;
+    // @ts-ignore
+    error.detail = detail;
     throw error;
   }
   return body;
@@ -31,6 +34,34 @@ export async function request(path, init) {
 
 /** @param {string} id */
 export const getAnnotation = (id) => request(`/api/annotations/${encodeURIComponent(id)}`);
+
+export const getHealth = () => request('/api/health');
+export const getAnnotations = () => request('/api/annotations');
+
+/**
+ * @param {Record<string, unknown>} payload
+ * @param {boolean} create
+ */
+export function saveAnnotation(payload, create) {
+  const id = String(payload.id);
+  return request(create ? '/api/annotations' : `/api/annotations/${encodeURIComponent(id)}`, {
+    method: create ? 'POST' : 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+/** @param {string} id @param {number} revision */
+export function deleteAnnotation(id, revision) {
+  return request(`/api/annotations/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    body: JSON.stringify({ revision }),
+  });
+}
+
+/** @param {string} id */
+export function deleteGeometry(id) {
+  return request(`/api/geometry/${encodeURIComponent(id)}?cascade=true`, { method: 'DELETE' });
+}
 
 /** @param {string} query */
 export const search = (query) => request(`/api/search?q=${encodeURIComponent(query)}`);

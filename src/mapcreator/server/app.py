@@ -9,20 +9,24 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 
 from .. import __version__
-from ..config import load_config
+from ..config import AppConfig, load_config
 from . import static
+from .edit_routes import register_edit_routes
+from .editing import EditStore, assert_build_matches_db
 from .routes import register_routes
 
 
 def create_app(
     *,
     enable_edit: bool = False,
+    editable: bool = False,
     enable_sql: bool = False,
     dev: bool = False,
     root: Path | None = None,
+    data_root: Path | None = None,
     build_dir: Path | None = None,
     web_dist: Path | None = None,
     db_path: Path | None = None,
@@ -35,20 +39,59 @@ def create_app(
         docs_url="/api/docs" if dev else None,
         redoc_url=None,
     )
+    resolved_build = build_dir or config.root / "build"
+    resolved_data = (data_root or config.root / "world").resolve()
+    if db_path is not None:
+        resolved_db = db_path
+    elif editable:
+        resolved_db = _editor_db_path(config, resolved_data)
+    else:
+        resolved_db = resolved_data / "annotations.db"
     register_routes(
         app,
         config=config,
-        build_dir=build_dir or config.root / "build",
-        db_path=db_path or config.root / "world" / "annotations.db",
-        enable_edit=enable_edit,
+        build_dir=resolved_build,
+        db_path=resolved_db,
+        enable_edit=enable_edit or editable,
         enable_sql=enable_sql,
     )
+    if enable_edit or editable:
+        store = EditStore(
+            config=config,
+            db_path=resolved_db,
+            build_dir=resolved_build,
+            editable=editable,
+            data_root=resolved_data,
+        )
+        store.prepare()
+        store.assert_matches_build()
+        app.state.edit_store = store
+        register_edit_routes(app, store=store)
+    else:
+        assert_build_matches_db(config=config, build_dir=resolved_build, db_path=resolved_db)
+
+        @app.api_route(
+            "/api/{path:path}", methods=["POST", "PATCH", "DELETE"], include_in_schema=False
+        )
+        def disabled_write(path: str) -> None:
+            raise HTTPException(
+                status_code=404, detail={"code": "NOT_FOUND", "message": "Not Found"}
+            )
+
     static.mount(
         app,
         web_dist=web_dist or config.root / "web" / "dist",
-        build_dir=build_dir or config.root / "build",
+        build_dir=resolved_build,
     )
     return app
+
+
+def _editor_db_path(config: AppConfig, data_root: Path) -> Path:
+    """临时库按世界隔离；默认世界保持 var/editor-test/annotations.db。"""
+    base = config.root / "var" / "editor-test"
+    if data_root == (config.root / "world").resolve():
+        return base / "annotations.db"
+    return base / data_root.name / "annotations.db"
 
 
 def run(host: str, port: int, **options: Any) -> None:

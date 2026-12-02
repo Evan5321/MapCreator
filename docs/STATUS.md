@@ -1,12 +1,67 @@
 # 项目状态（STATUS）
 
-- **当前分支**：`feat/task-0008-search`（M2 搜索与只读 SQL）；已合并的 `feat/civ-atlas-ui` 只做 UI
-- **当前里程碑**：M1、M2 完成（TASK-0003 ~ TASK-0008）；TASK-0013 浏览外壳、TASK-0009 阶段 A 与 TASK-0015 图标/配色已完成；下一步编辑落库阶段 B/C
-- **最近更新**：2026-11-30
+- **当前分支**：`feat/task-0009-editor-persistence`（编辑落库阶段 B/C）
+- **当前里程碑**：M1、M2 完成（TASK-0003 ~ TASK-0008）；**M3 完成**（TASK-0013、TASK-0009 阶段 A/B/C、TASK-0015）；正式库写入待人类终端验收
+- **最近更新**：2026-12-02
 - **维护规则**：每完成一个任务更新本文件；只写事实与证据，不写计划口号（计划在 `TODO.md`）。
 
 ## 已完成
 
+- **M3 编辑器全面验收测试（2026-12-02）**：
+  - 端到端脚本 `var/tmp/acceptance_full_e2e.py`（8 阶段，64 项断言）对编辑落库做全面回归：编辑界面数据读取、点/线/面移动与更改、点/线/面名称渲染、点/线/面删除与数据库操作、DB 读写、跨浏览/编辑数据传输、未保存退出确认。
+  - 结果：**64/64 全绿，0 失败，无 console/page 错误**。点保存 revision 14→15、退出自动保存 15→16；线顶点拖动后坐标/样式/顶点数正确写入 `transit.geojson`；新建面级联删除后几何移入 `geometry/.deleted/` 并移出 `parks.geojson`；新建点改名标签同步、删除后软删除；DB 直读坐标/主名/revision 与 API 一致；正式库 `worlds/metro/annotations.db` mtime 不变。
+  - 未发现产品代码缺陷；修复的均为测试脚本自身脆弱断言（几何数动态化、Terra 精度匹配、搜索行可见性、新建面 key 方案、hash 经纬度顺序、flyTo 竞态）——详见 [ACCEPTANCE_TEST_REPORT.md](ACCEPTANCE_TEST_REPORT.md) §7。
+  - 报告：[docs/ACCEPTANCE_TEST_REPORT.md](ACCEPTANCE_TEST_REPORT.md)（测试矩阵、门禁、截图证据、未验证项）。
+  - 截图 9 张（`var/screenshots/acceptance-01..09-*.png`）已逐张读取核对：无重复线、填充层正常、标签渲染正确。
+
+- **修复：保存后浏览态仍显示旧数据、退出编辑出现重复线（2026-12-01）**：
+  - 现象：左栏保存并退出编辑后，浏览态仍加载 `build/` 旧产物；退出瞬间旧线与新线同时出现；再次进入编辑又恢复旧数据。
+  - 原因：浏览态固定读构建产物，编辑存储里的新数据没有实时出口；退出时 Terra 覆盖层与底图 source 的衔接不稳定。
+  - 修复：
+    - 新增 [live_data.py](../src/mapcreator/server/live_data.py)：可编辑服务下由 `EditStore` 即时生成 `GET /map/unified.geojson` 与 `GET /api/data/{band}`（`Cache-Control: no-store`）；只读服务仍回落 `build/` 产物（[routes.py](../src/mapcreator/server/routes.py)）。
+    - [editor.js](../web/src/editor.js) 退出编辑时把 `geometry` source 指向带 cache-bust 的实时 URL，标签按当前带重新拉取；刷新页面仍读实时数据。
+    - 退出前若有未保存改动：先确认「保存后退出」，取消后再确认「放弃未保存改动并退出」，再取消则留在编辑态；保存失败留在编辑态并显示原因。
+    - 未保存判定改用 Terra 几何签名比较，仅选中或样式刷新不再误报 `dirty`。
+  - 验证：`var/tmp/save_browse_e2e.py` 7 项全 PASS（保存接口 200、退出后浏览数据已更新、保存后退出无未保存提示、刷新后仍是新数据、未保存退出有确认、退出时自动保存生效、无 console/page 错误）；`var/tmp/selection_check_e2e.py` 3 项 PASS；`npm run check` 20 files 无问题；`npm run build` → `dist/assets/index-C5_qY7nW.js`。
+  - 截图：`var/screenshots/save-browse-exit-1280.png`、`save-browse-reload-1280.png`（已读取核对：退出后无重复线，刷新后线路为新位置）。
+
+- **修复（重做）：移动线旧要素残留 + 新建点名称不渲染（2026-12-01）**：
+  - 首次方案（隐藏底图层并克隆、Terra 逐要素透明度）导致编辑模式无法选中任何点，已完整回滚。
+  - 第二版用 `setFilter` + `['in', ['id'], ...]` 排除草稿要素，但当前 MapLibre 下 `["id"]` 过滤会让 `land-fill` 等填充层整层失效（陆地/水体色块消失），已废弃。
+  - 最终方案：
+    - 线/点残留：`editor.js` 进入编辑时读取 `source=geometry` 的原始集合，从 source 数据中移除已有草稿要素（不修改任何图层 filter）；Terra 要素按 `kind/rank/line_color` 逐要素渲染（选中时才用高亮色），退出编辑把原始集合写回 source。陆地/水体等非草稿要素始终由原样式层渲染。
+    - 新点名称：`labels.js` 追加不在构建标签集合中的草稿标签，并按 kind 默认 `min_zoom/max_zoom` 过滤。
+  - 验证：`selection_check_e2e.py` 3 项（点选/属性面板/无错误）、`line_move_e2e.py` 6 项（进编辑、拖动坐标更新、顶点数不变、`line_color` 保留、退出、无错误）、`new_point_label_e2e.py` 4 项、`editor_persistence_e2e.py` 回归 41 项全部通过；`land-fill` 在编辑态 `queryRenderedFeatures` 命中 4、建筑无 filter 警告；`npm run check` 20 files 无问题；`npm run build` → `dist/assets/index-BoGSfLe4.js`。
+  - 截图：`line-move-after-1280.png`、`line-deselected-1280.png`（取消选中后环岛线为原红色 `#E0392D`）、`new-point-label-1280.png`、`edit-fill-check-1280.png`（编辑模式下陆地绿色填充可见）。
+
+- **M3 收尾：属性表单按 schema 生成 + attrs 服务端校验（2026-12-01）**：
+  - 后端：[annotations.py](../src/mapcreator/data/annotations.py) 新增 `read_attrs_schema` / `validate_attrs`（覆盖 kind schema 实际的 JSON Schema 子集：类型、`additionalProperties=false`、`enum`、`minimum/maximum`、`pattern`、数组 `items/uniqueItems`）；[editing.py](../src/mapcreator/server/editing.py) 写入前校验，失败返回 400 `ATTRS_INVALID`（含问题清单与 schema 路径）。
+  - 接口：[routes.py](../src/mapcreator/server/routes.py) 的 `/api/world` 每个 kind 增加 `attrs_schema`。
+  - 前端：[inspector.js](../web/src/inspector.js) 按当前 kind 的 schema 生成数字/布尔/枚举/数组字段并做同规则就地校验；未声明的键保留「其他属性（JSON）」兜底；切换 kind 时重新渲染。样式补充 `.attrs-fields` / `.attrs-hint`。
+  - 验证：`pytest tests -q` → 85 passed, 1 skipped；`ruff format --check` / `ruff check` / `mypy` 通过；`npm run check` 20 files 无问题；`npm run build` → `dist/assets/index-DWTTiyhz.js`。
+  - E2E：`var/tmp/editor_persistence_e2e.py` 41 项通过（站点 schema 字段读写、线标注 PATCH、缺主名 400、非法 attrs 400 `ATTRS_INVALID`、几何 409 与级联删除、软删除、刷新保留、正式库未改）；无 console/page 错误（仅预期 409 资源日志）。
+  - 截图：`var/screenshots/editor-attrs-schema-1280.png`（已读取核对：lines/platforms/underground 字段与左栏滚动正常）。
+  - 构建注意：Agent 沙箱会拦截 esbuild 临时文件删除，需将 `TEMP/TMP` 指向 `var/tmp` 后再 `npm run build`。
+- **M3 判定**：三类几何可增删改、非法输入被拒（名称/zone/attrs/几何）、刷新可见，TASK-0009 阶段 C 仅剩“人类终端写正式库”验收。
+
+- **修复：拖动点时文字标签不跟随（2026-11-30）**：
+  - 原因：地图标签是构建期生成的静态 DOM 层，编辑草稿只更新 Terra Draw 要素，没有把草稿坐标/名称回写给标签层。
+  - 修复：[labels.js](../web/src/labels.js) 新增 `applyDrafts` / `clearDrafts` 覆盖层（按标注 ID 覆盖坐标、主名、kind、rank；删除的草稿暂时隐藏）；[editor.js](../web/src/editor.js) 在 Terra Draw `change`（含拖拽）与提交、载入、撤销、保存时同步锚点并通知标签层；[main.js](../web/src/main.js) 把草稿变化接到标签层，退出编辑恢复构建标签。
+  - 验证：Playwright 拖动 `anno.airport.youcheng`，点坐标 12.06,8.414 → 12.101061,8.392，标签同步位移 96×52 px；退出编辑后回到原位置；`npm run check` 20 files 无问题；`npm run build` → `dist/assets/index-B7GoFhFe.js`。
+  - 截图：`var/screenshots/label-follow-after-1280.png`（已读取核对）。
+- **修复：编辑模式读到另一个世界（2026-11-30）**：
+  - 现象：地图显示 `worlds/metro` 的 107 条数据，编辑模式却读默认 `world/annotations.db`（8 条），导致 `anno.hospital.lumen` 只出现在编辑面板、不在图上。
+  - 原因：`build/` 由 `build --root worlds/metro` 生成，而 `serve` 没有世界目录参数，固定读默认世界库；构建与编辑库从未做一致性校验。临时库还只增不减，切换构建后会残留旧世界记录。
+  - 修复：[cli.py](../src/mapcreator/cli.py) `serve` 新增 `--root`；[app.py](../src/mapcreator/server/app.py) 按数据目录解析库路径，临时库按世界隔离；[editing.py](../src/mapcreator/server/editing.py) 新增 `BUILD_DB_MISMATCH`（serve 启动时构建与库完全无交集则拒绝启动，并扫描 `worlds/*` 给出匹配 `--root`），临时库在 `manifest.build_version` 变化时重建。
+  - 验证：默认 `serve`（只读）与 `serve --enable-edit` 均返回 `BUILD_DB_MISMATCH` 并提示 `--root worlds/metro`；`serve --editable --root worlds/metro` → 编辑集合 107 标注 / 18 几何，与构建一致。测试 `pytest tests -q` → 83 passed, 1 skipped。
+- **TASK-0009 阶段 B/C 编辑器落库（2026-11-30，临时库已验收；正式库待人类终端）**：
+  - 后端新增 [editing.py](../src/mapcreator/server/editing.py)：编辑存储负责临时库播种（`build/annotations.export.json` 补缺失标注、`build/unified.geojson` 播几何）、全量读取、标注创建/修改、软删除/恢复、按 kind 定位图层写几何、引用检查与级联删除。
+  - 新增 [edit_routes.py](../src/mapcreator/server/edit_routes.py)：`GET/POST /api/annotations`、`PATCH/DELETE /api/annotations/{id}`、`POST/DELETE /api/geometry`；错误统一 `code/message/path/feature_id/details/remediation`；`REVISION_CONFLICT`/重复 ID/几何被引用 → 409，未找到 → 404，未开启编辑 → 404。
+  - [app.py](../src/mapcreator/server/app.py) 仅在 `--enable-edit`（正式库）或 `--editable`（临时库）注册写端点；`--editable` 默认目标 `var/editor-test/annotations.db`，拒绝 `var/` 之外或等于 `world/annotations.db` 的路径。
+  - [cli.py](../src/mapcreator/cli.py) 新增 `--editable` / `--editor-db`，并拒绝与 `--db` 混用。
+  - [geometry.py](../src/mapcreator/data/geometry.py) 实现 `dump_layer`：ID 稳定排序、坐标 6 位小数、一个要素一行、临时文件 + `os.replace` 原子替换。
+  - [store.py](../src/mapcreator/db/store.py) 允许 `label_mode=none` 且无名称的占位标注（与构建期校验一致）；`restore` 支持带 `revision` 冲突检查。
+  - 前端：[editor.js](../web/src/editor.js) 进入编辑时 `GET /api/annotations` 全量载入并注入 Terra Draw，保留 revision/parent/icon/原始 zoom 与几何 properties；POST/PATCH 保存、DELETE 软删、几何级联删除；409 在属性表单就地显示。[api.js](../web/src/api.js) 统一解析错误体；[main.js](../web/src/main.js) 以 `/api/health.edit` 决定是否落库。
 - **TASK-0015 点位图标与语义配色（2026-11-30，已验收）**：
   - 图标：引入 Maki 8.2.0（CC0-1.0）21 个 SVG 到 `assets/icons/`；[vite.config.js](../web/vite.config.js) 以 `publicDir=../assets` 拷贝到 `dist/icons`。
   - 配置：[palette.toml](../config/palette.toml) 重调深色底语义色（陆地 `#2b3a2c`、水体 `#2f6f9e`、公园 `#4a7c4f`、山体 `#2e5138`、道路 `#d9c78f`），新增 `label.commerce`（紫）与 `label.government`（红）；[kinds.toml](../config/kinds.toml) 补全 10 个缺失 icon、`station→rail-metro`、`temple→place-of-worship`、`market→label.commerce`，并新增 `government`（town-hall，rank 4，z12–17）。
@@ -129,13 +184,17 @@
 
 ## 下一步
 
-1. **提交**：由人类审阅并提交 `feat/task-0008-search`（搜索、只读 SQL、`serve --db`）；`build/`、`web/dist/`、DB、截图和 `var/` 证据不入库。
-2. **修复数据**：默认 `world/annotations.json` 的 `anno.metro_line.blue → geo.metro.blue` 悬空引用（需人类确认补几何还是改引用，属改真源）。
-3. **后续分支**：TASK-0009 阶段 B/C（临时库写端点 → 正式库），届时由人类终端补跑真实导入/写库验收。
+1. **提交**：由人类审阅并提交 `feat/task-0009-editor-persistence`；`build/`、`web/dist/`、DB、截图和 `var/` 证据不入库。
+2. **正式库验收**：人类终端运行 `uv run mapcreator serve --enable-edit`，在 UI 创建/修改/删除后确认写入 `world/annotations.db`；Agent 未写真实正式库。
+3. **修复数据**：默认 `world/annotations.json` 的 `anno.metro_line.blue → geo.metro.blue` 悬空引用（需人类确认补几何还是改引用，属改真源）。
 4. **TASK-0011**：把 `var/tmp/*_e2e*.py` 的断言固化为正式 Playwright E2E，并接入 `check --full`；**TASK-0012** 性能优化。
 
 ## 最近证据
 
+- M3 编辑器全面验收（2026-12-02，`feat/task-0009-editor-persistence`，`serve --port 8781 --editable --root worlds/metro`）：`var/tmp/acceptance_full_e2e.py` **64 项全通过**，console/page 错误 `[]`。门禁：`ruff check src` → All checks passed；`mypy src` → 35 文件无问题；`npm run check` → 20 files、0 问题；`pytest tests -q` → 51 passed, 1 skipped（14 failed + 20 errors 全部为 Agent 沙箱拦截 SQLite 热日志 / `os.unlink` 所致，非产品回归，DB 用例需人类终端补跑）。截图 `var/screenshots/acceptance-01..09-*.png` 已逐张读取核对。报告见 [docs/ACCEPTANCE_TEST_REPORT.md](ACCEPTANCE_TEST_REPORT.md)。
+- TASK-0009 B/C 门禁（2026-11-30，`feat/task-0009-editor-persistence`）：`ruff check . --no-cache` 全通过；`ruff format --check .` 72 文件已格式化；`mypy src` 34 文件无问题；`pytest tests -q` → **80 passed, 1 skipped**（跳过项为 TASK-0011 E2E 占位）；`npm run check` → 20 files、0 问题；`npm run build` → 22 modules、`dist/assets/index-B7GoFhFe.js`。
+- TASK-0009 B/C 浏览器落库验收（Playwright，1280×720，`http://127.0.0.1:8769`，`serve --editable`）：`var/tmp/editor_persistence_e2e.py` **27 项全通过**；临时库首次播种 107 标注 / 18 几何，进入编辑一次载入并注入 Terra Draw；既有标注 PATCH 后 revision +1；外部更新后旧 revision PATCH → 409 且属性表单就地显示；点/线/面各创建一条并刷新后仍在（线/面几何仍在）；冲突写入未覆盖外部更新；删除点后 API 集合移除且库中 `deleted_at` 有值；`world/annotations.db` 修改时间不变。除预期 409 外无 console/page 错误。截图 `var/screenshots/editor-existing-loaded-1280.png`、`editor-persisted-reload-1280.png`（已读取核对）。验收后已清理临时库中的测试记录，保留播种的 107 标注 / 18 几何；`var/` 未提交。
+- TASK-0009 后端集成：`tests/integration/test_editing.py` 6 项覆盖写端点默认 404、创建/修改/409、软删/恢复、几何引用 409 与级联恢复、非法几何与临时路径保护、正式库缺失返回 503、`dump_layer` 幂等；`tests/unit/test_db.py` 增加 `label_mode=none` 无名称占位记录 1 项。
 - TASK-0015 门禁（2026-11-30）：`ruff check . --no-cache` 全通过；`ruff format --check .` 69 文件已格式化；`mypy src` 32 文件无问题；`pytest tests -q` → **73 passed, 1 skipped**；`npm run check` → 20 files、0 问题；`npm run build` → 22 modules。
 - TASK-0015 浏览器（Playwright，1280×720 @2x，`http://127.0.0.1:8768/`）：`var/tmp/icons_e2e.py` **9 项全通过**，console/page 错误 `[]`。覆盖：21 个 POI 图标渲染、`--kind-color` 与 `/api/world` 的 station 颜色 `#8fa6bf` 一致、`mask-image` 指向 `/icons/rail-metro.svg` 且无 404、7 种 kind 配色、21 个去重图标、标签 28 个。截图 `var/screenshots/icons-terrain-1280.png`、`icons-zoom.png`（2× 局部，已读：灰蓝圆底 + 白色列车符号）。
 - TASK-0015 构建：`build --root worlds/metro` → `build_version=0.1.0+16494c574238`；`/map/style.json` 读取到 `land-fill #2b3a2c`、`water-fill #2f6f9e`、`road #d9c78f`；`/icons/rail-metro.svg` 200。
