@@ -23,6 +23,7 @@ import { deleteAnnotation, deleteGeometry, getAnnotations, saveAnnotation } from
 import { createHistory } from './history.js';
 import { createInspector } from './inspector.js';
 import { section } from './panels.js';
+import { createPresetPanel } from './presets.js';
 import { bindShortcuts } from './shortcuts.js';
 
 const ACCENT = '#4da3ff';
@@ -363,6 +364,18 @@ export function createEditor({
   });
   propsPanel.body.appendChild(inspector.element);
 
+  const presetPanel = createPresetPanel({
+    worldId: world.world?.id ?? 'default',
+    kinds: world.kinds,
+    getSelected: () => {
+      const draft = selectedKey ? drafts.get(selectedKey) : null;
+      if (!draft) return null;
+      return { draft: inspector.snapshot() ?? draft, geometryType: geometryTypeOf(draft) };
+    },
+    onPick: (preset) => applyPreset(preset),
+    onStatus,
+  });
+
   // ---------- Terra Draw 事件 ----------
 
   draw.on('finish', (id) => {
@@ -454,6 +467,7 @@ export function createEditor({
     const body = document.getElementById('leftbar-body');
     if (body) {
       body.prepend(propsPanel.root);
+      body.prepend(presetPanel.element);
       body.prepend(toolbarPanel.root);
     }
     if (!started) {
@@ -508,6 +522,7 @@ export function createEditor({
     inspector.close();
     selectedKey = null;
     toolbarPanel.root.remove();
+    presetPanel.element.remove();
     propsPanel.root.remove();
     onDrafts?.(null);
     onSelection?.(null);
@@ -879,7 +894,10 @@ export function createEditor({
   function createDraft(terraId, feature, mode) {
     const geometryType = String(feature.geometry?.type ?? 'Point');
     const anchor = anchorOf(feature.geometry);
-    const kind = pickKind(mode, geometryType);
+    const preset = presetPanel.activePreset();
+    const applied =
+      preset && preset.geometryType === geometryType && preset.kind in world.kinds ? preset : null;
+    const kind = applied?.kind ?? pickKind(mode, geometryType);
     geometrySignatures.set(String(terraId), geometrySignature(feature));
     return {
       key: `terra:${terraId}`,
@@ -888,22 +906,52 @@ export function createEditor({
       geometryId: null,
       kind,
       names: [{ lang: world.world.default_lang, name: '', role: 'name', is_primary: true }],
-      rank: 3,
-      min_zoom: null,
-      max_zoom: null,
-      description: '',
-      attrs: {},
+      rank: applied?.rank ?? 3,
+      min_zoom: applied?.min_zoom ?? null,
+      max_zoom: applied?.max_zoom ?? null,
+      description: applied?.description ?? '',
+      attrs: clone(applied?.attrs ?? {}),
       labelMode: labelModeFor(kind, geometryType),
       origin: 'draft',
       revision: 1,
       parentId: null,
-      icon: null,
+      icon: applied?.icon ?? null,
       persisted: false,
       dirty: true,
       geometryProperties: null,
       lon: anchor[0],
       lat: anchor[1],
     };
+  }
+
+  /** @param {any} preset */
+  function applyPreset(preset) {
+    const draft = selectedKey ? drafts.get(selectedKey) : null;
+    if (!draft) {
+      onStatus?.(`已选中预设「${preset.name}」，下次绘制同类要素时生效`);
+      return;
+    }
+    if (geometryTypeOf(draft) !== preset.geometryType) {
+      onStatus?.(`预设「${preset.name}」与当前要素的几何类型不匹配`);
+      return;
+    }
+    if (!(preset.kind in world.kinds)) {
+      onStatus?.(`预设「${preset.name}」的 kind 已不可用：${preset.kind}`);
+      return;
+    }
+    draft.kind = preset.kind;
+    draft.rank = preset.rank;
+    draft.min_zoom = preset.min_zoom;
+    draft.max_zoom = preset.max_zoom;
+    draft.description = preset.description;
+    draft.attrs = clone(preset.attrs ?? {});
+    draft.icon = preset.icon;
+    applyLabelMode(draft);
+    draft.dirty = true;
+    inspector.open(draft);
+    onSelection?.(clone(draft));
+    commitNow();
+    onStatus?.(`已应用预设「${preset.name}」`);
   }
 
   /** @param {string | number} terraId */
@@ -1292,6 +1340,7 @@ export function createEditor({
     unbindShortcuts = null;
     restoreWorld();
     toolbarPanel.root.remove();
+    presetPanel.element.remove();
     propsPanel.root.remove();
     if (started) {
       draw.stop();

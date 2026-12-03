@@ -282,6 +282,26 @@ export function createInspector({ world, onSave, onCancel, onDelete }) {
     }
   }
 
+  /**
+   * 读取当前表单值，不校验、不保存；供“保存预设”使用。
+   * @returns {Draft | null}
+   */
+  function snapshot() {
+    if (!state) return null;
+    const next = /** @type {Draft} */ (clone(state.draft));
+    const minRaw = minZoom.value.trim();
+    const maxRaw = maxZoom.value.trim();
+    next.kind = kindSelect.value;
+    next.names = readNames();
+    next.rank = Number(rankSelect.value);
+    next.min_zoom = minRaw && Number.isFinite(Number(minRaw)) ? Number(minRaw) : null;
+    next.max_zoom = maxRaw && Number.isFinite(Number(maxRaw)) ? Number(maxRaw) : null;
+    next.description = description.value.trim();
+    const collected = collectAttrs();
+    next.attrs = collected.error ? (next.attrs ?? {}) : collected.attrs;
+    return next;
+  }
+
   /** @returns {{ lang: string, name: string, role: string, is_primary: boolean }[]} */
   function readNames() {
     /** @type {{ lang: string, name: string, role: string, is_primary: boolean }[]} */
@@ -605,6 +625,7 @@ export function createInspector({ world, onSave, onCancel, onDelete }) {
     element,
     open,
     close,
+    snapshot,
     setDisabled,
     isOpen: () => state !== null,
   };
