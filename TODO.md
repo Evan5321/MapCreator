@@ -217,6 +217,7 @@
 - **Scope**：`relation`/`relation_member` CRUD、线路渲染、`export --qgis` / `import`、`format`、审计日志。
 - **Acceptance**：5 站线路可创建并渲染；往返不丢 `attrs`/`names`/`rank`/zoom（golden 守）。
 - **Deps**：TASK-0009
+- **状态**：Task 1–9 编码完成（2026-12-03，分支 `feat/task-0010-relation-qgis`）；**门禁与端到端验收待人类终端执行**（pytest/ruff/mypy/浏览器）。
 
 ## M5 性能与分发
 

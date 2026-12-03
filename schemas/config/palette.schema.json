@@ -120,12 +120,28 @@
           "title": "Background",
           "type": "string"
         },
+        "building_border": {
+          "title": "Building Border",
+          "type": "string"
+        },
+        "building_fill": {
+          "title": "Building Fill",
+          "type": "string"
+        },
         "land": {
           "title": "Land",
           "type": "string"
         },
         "land_border": {
           "title": "Land Border",
+          "type": "string"
+        },
+        "landuse_border": {
+          "title": "Landuse Border",
+          "type": "string"
+        },
+        "landuse_fill": {
+          "title": "Landuse Fill",
           "type": "string"
         },
         "park": {
@@ -152,7 +168,11 @@
         "water",
         "water_border",
         "park",
-        "terrain"
+        "terrain",
+        "landuse_fill",
+        "landuse_border",
+        "building_fill",
+        "building_border"
       ],
       "title": "SurfacePalette",
       "type": "object"

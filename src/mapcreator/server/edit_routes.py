@@ -96,9 +96,10 @@ def _http(exc: DataValidationError) -> HTTPException:
         "DUPLICATE_ANNOTATION_ID",
         "DUPLICATE_FEATURE_ID",
         "GEOMETRY_REFERENCED",
+        "RELATION_ALREADY_EXISTS",
     }:
         status = 409
-    elif exc.code in {"ANNOTATION_NOT_FOUND", "GEOMETRY_NOT_FOUND"}:
+    elif exc.code in {"ANNOTATION_NOT_FOUND", "GEOMETRY_NOT_FOUND", "RELATION_NOT_FOUND"}:
         status = 404
     elif exc.code in {"DB_MISSING", "DB_UNREADABLE"}:
         status = 503

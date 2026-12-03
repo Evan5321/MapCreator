@@ -44,6 +44,24 @@
       "order": 40
     },
     {
+      "id": "landuse",
+      "file": "geometry/landuse.geojson",
+      "geometry": [
+        "Polygon",
+        "MultiPolygon"
+      ],
+      "order": 45
+    },
+    {
+      "id": "buildings",
+      "file": "geometry/buildings.geojson",
+      "geometry": [
+        "Polygon",
+        "MultiPolygon"
+      ],
+      "order": 48
+    },
+    {
       "id": "rivers",
       "file": "geometry/rivers.geojson",
       "geometry": [

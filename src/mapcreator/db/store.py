@@ -13,6 +13,7 @@ from typing import Any
 
 from ..errors import DataValidationError
 from ..models import Annotation, AnnotationName
+from .audit import append_audit
 
 
 def names_for(conn: sqlite3.Connection, annotation_id: str) -> list[AnnotationName]:
@@ -170,6 +171,9 @@ def upsert_annotation(
     ).fetchone()
     try:
         conn.execute("BEGIN")
+        before = (
+            None if existing is None else get_annotation(conn, annotation.id, include_deleted=True)
+        )
         if existing is None:
             revision = annotation.revision
             conn.execute(
@@ -245,14 +249,22 @@ def upsert_annotation(
                 for name in annotation.names
             ],
         )
+        snapshot = get_annotation(conn, annotation.id, include_deleted=True)
+        assert snapshot is not None
+        append_audit(
+            conn,
+            "annotation",
+            annotation.id,
+            "create" if existing is None else "update",
+            before=(before.model_dump(mode="json") if before is not None else None),
+            after=snapshot.model_dump(mode="json"),
+        )
         conn.execute("COMMIT")
     except BaseException:
         _rollback(conn)
         raise
 
-    result = get_annotation(conn, annotation.id, include_deleted=True)
-    assert result is not None
-    return result
+    return snapshot
 
 
 def soft_delete(
@@ -264,7 +276,9 @@ def soft_delete(
 ) -> None:
     """软删除（deleted_at 置值），不物理删除。"""
     timestamp = (now or datetime.now(UTC)).isoformat(timespec="seconds")
-    _mutate_live(conn, annotation_id, revision, timestamp, "deleted_at = ?", timestamp)
+    _mutate_live(
+        conn, annotation_id, revision, timestamp, "deleted_at = ?", timestamp, audit_action="delete"
+    )
 
 
 def restore(conn: sqlite3.Connection, annotation_id: str, *, revision: int | None = None) -> None:
@@ -285,12 +299,22 @@ def restore(conn: sqlite3.Connection, annotation_id: str, *, revision: int | Non
             remediation="重新读取最新 revision 后再提交",
         )
     timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+    before = get_annotation(conn, annotation_id, include_deleted=True)
     try:
         conn.execute("BEGIN")
         conn.execute(
             """UPDATE annotation SET deleted_at = NULL, revision = revision + 1, updated_at = ?
                WHERE id = ? AND revision = ?""",
             (timestamp, annotation_id, int(row["revision"])),
+        )
+        after = get_annotation(conn, annotation_id, include_deleted=True)
+        append_audit(
+            conn,
+            "annotation",
+            annotation_id,
+            "restore",
+            before=(before.model_dump(mode="json") if before is not None else None),
+            after=(after.model_dump(mode="json") if after is not None else None),
         )
         conn.execute("COMMIT")
     except BaseException:
@@ -305,6 +329,7 @@ def _mutate_live(
     timestamp: str,
     assignment: str,
     *params: Any,
+    audit_action: str | None = None,
 ) -> None:
     row = conn.execute(
         "SELECT revision FROM annotation WHERE id = ? AND deleted_at IS NULL", (annotation_id,)
@@ -320,6 +345,7 @@ def _mutate_live(
             feature_id=annotation_id,
             remediation="重新读取最新 revision 后再提交",
         )
+    before = get_annotation(conn, annotation_id, include_deleted=True) if audit_action else None
     try:
         conn.execute("BEGIN")
         conn.execute(
@@ -327,6 +353,16 @@ def _mutate_live(
             "WHERE id = ?",
             (*params, timestamp, annotation_id),
         )
+        if audit_action:
+            after = get_annotation(conn, annotation_id, include_deleted=True)
+            append_audit(
+                conn,
+                "annotation",
+                annotation_id,
+                audit_action,
+                before=(before.model_dump(mode="json") if before is not None else None),
+                after=(after.model_dump(mode="json") if after is not None else None),
+            )
         conn.execute("COMMIT")
     except BaseException:
         _rollback(conn)

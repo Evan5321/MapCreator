@@ -33,6 +33,8 @@ LAYER_KINDS: dict[str, frozenset[str]] = {
     "roads": frozenset({"road", "street", "trail"}),
     "transit": frozenset({"metro", "bus", "rail"}),
     "parks": frozenset({"park", "reserve", "garden"}),
+    "landuse": frozenset({"landuse_area"}),
+    "buildings": frozenset({"building"}),
 }
 
 # docs/DATA_SPEC.md §3：每个几何文件允许的其他属性（kind 之外）。
@@ -44,6 +46,8 @@ LAYER_PROPERTIES: dict[str, frozenset[str]] = {
     "roads": frozenset({"road_class", "surface"}),
     "transit": frozenset({"mode", "line_color"}),
     "parks": frozenset({"protected"}),
+    "landuse": frozenset(),
+    "buildings": frozenset(),
 }
 
 
@@ -221,9 +225,8 @@ def _to_shapely(feature: GeometryFeature) -> Any:
         ) from exc
 
 
-def dump_layer(path: Path, features: list[GeometryFeature]) -> None:
-    """原子写回：ID 稳定排序、坐标 6 位小数、一个要素一行、固定缩进。"""
-    path.parent.mkdir(parents=True, exist_ok=True)
+def render_layer(path: Path, features: list[GeometryFeature]) -> str:
+    """规范化后的文件文本（不写盘）；与 `dump_layer` 输出字节一致。"""
     lines = ["{", '  "type": "FeatureCollection",', f'  "name": {json.dumps(path.stem)},']
     ordered = sorted((normalize(feature) for feature in features), key=lambda feature: feature.id)
     if ordered:
@@ -238,8 +241,14 @@ def dump_layer(path: Path, features: list[GeometryFeature]) -> None:
     else:
         lines.append('  "features": []')
     lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
+def dump_layer(path: Path, features: list[GeometryFeature]) -> None:
+    """原子写回：ID 稳定排序、坐标 6 位小数、一个要素一行、固定缩进。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(f"{path.suffix}.tmp")
-    temporary.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    temporary.write_text(render_layer(path, features), encoding="utf-8", newline="\n")
     os.replace(temporary, path)
 
 

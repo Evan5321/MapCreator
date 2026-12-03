@@ -1,6 +1,6 @@
 """逻辑表 dump / restore / verify-dump（repo 的实现拆分）。
 
-只导 meta / annotation / annotation_name / relation / relation_member；
+只导 meta / annotation / annotation_name / relation / relation_member / audit_log；
 FTS/RTree 是派生索引，restore 后由 rebuild_indexes 重建。
 """
 
@@ -13,13 +13,21 @@ from typing import Any
 from .core import SCHEMA_SQL, init_schema, schema_version
 from .store import names_for, search_text_for
 
-LOGICAL_TABLES = ("meta", "annotation", "annotation_name", "relation", "relation_member")
+LOGICAL_TABLES = (
+    "meta",
+    "annotation",
+    "annotation_name",
+    "relation",
+    "relation_member",
+    "audit_log",
+)
 ORDER_BY = {
     "meta": "key",
     "annotation": "fid",
     "annotation_name": "annotation_id, lang, name, role",
     "relation": "id",
     "relation_member": "relation_id, seq, member_id, role",
+    "audit_log": "id",
 }
 
 

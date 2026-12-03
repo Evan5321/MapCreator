@@ -114,9 +114,11 @@
 | POST | `/api/query` | 只读 SQL（`--enable-sql`） | 只读 |
 | POST/PATCH/DELETE | `/api/annotations[/{id}]` | 标注增改与软删/恢复 | 编辑 |
 | POST/DELETE | `/api/geometry[/{id}]` | 线/面几何增改与删除（被引用 → 409） | 编辑 |
+| GET | `/api/relations[/{id}]` | 线路关系列表/详情（成员按 `seq` 升序） | 只读 |
+| POST/PATCH/DELETE | `/api/relations[/{id}]` | 线路关系创建/覆盖/物理删除（无 `revision`） | 编辑 |
 | POST | `/api/build` | 增量构建（`--dev`） | 编辑 |
 
-约定：写接口必须带 `revision`（409 `REVISION_CONFLICT`）；除搜索/详情外**载荷只给 ID 与渲染必需字段**；错误体统一 `code/message/path/feature_id/details/remediation`；编辑端点未开启时返回 404。
+约定：标注写接口必须带 `revision`（409 `REVISION_CONFLICT`）；relation 表无 `revision`/`deleted_at`（ADR-025），`PATCH` 直接覆盖、`DELETE` 为物理删除；除搜索/详情外**载荷只给 ID 与渲染必需字段**；错误体统一 `code/message/path/feature_id/details/remediation`；编辑端点未开启时返回 404。
 
 开发模式（TASK-0009）：`serve --editable --editor-db var/editor-test/annotations.db` 时，`/api/annotations` 的写方法与详情读取指向临时库，几何写 `var/editor-test/geometry/`；路径解析后校验不得等于 `world/annotations.db`。普通 `serve` 不注册写端点。
 

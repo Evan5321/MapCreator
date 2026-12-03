@@ -108,3 +108,16 @@ CREATE TABLE IF NOT EXISTS relation_member (
   seq         INTEGER NOT NULL,
   PRIMARY KEY (relation_id, member_id, role)
 );
+
+CREATE TABLE IF NOT EXISTS audit_log (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts          TEXT NOT NULL,
+  entity_type TEXT NOT NULL,
+  entity_id   TEXT NOT NULL,
+  action      TEXT NOT NULL,
+  before      TEXT,
+  after       TEXT,
+  actor       TEXT NOT NULL DEFAULT 'local'
+);
+CREATE INDEX IF NOT EXISTS idx_audit_log_entity ON audit_log(entity_type, entity_id);
+CREATE INDEX IF NOT EXISTS idx_audit_log_ts ON audit_log(ts);

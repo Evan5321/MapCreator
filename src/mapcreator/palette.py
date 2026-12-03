@@ -38,6 +38,10 @@ class SurfacePalette(_StrictPalette):
     water_border: HexColor
     park: HexColor
     terrain: HexColor
+    landuse_fill: HexColor
+    landuse_border: HexColor
+    building_fill: HexColor
+    building_border: HexColor
 
 
 class LinePalette(_StrictPalette):

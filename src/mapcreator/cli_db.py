@@ -11,11 +11,12 @@ from typing import Any
 
 import typer
 
-from .cli_support import EXIT_INTERNAL, exit_code_for, finish, todo
+from .cli_support import EXIT_INTERNAL, exit_code_for, finish
 from .config import AppConfig, load_config
 from .data.annotations import load_export
 from .db import repo
 from .errors import DataValidationError, MapCreatorError
+from .qgis import roundtrip
 
 db_app = typer.Typer(
     no_args_is_help=True, help="数据库维护：init / dump / restore / verify-dump / migrate。"
@@ -190,7 +191,7 @@ def db_migrate(
     db: Path | None = typer.Option(None, "--db"),
     json_output: bool = typer.Option(False, "--json"),
 ) -> None:
-    """执行待应用的迁移（当前只有 baseline schema，幂等）。"""
+    """执行待应用的迁移到最新 schema_version，幂等可重放。"""
 
     def body() -> dict[str, Any]:
         config = load_config()
@@ -199,7 +200,7 @@ def db_migrate(
         conn = repo.connect(path)
         try:
             repo.init_schema(conn, world_id=config.world.id, default_lang=config.world.default_lang)
-            version = repo.schema_version(conn)
+            version = repo.migrate(conn)
         finally:
             conn.close()
         return {"db": path.as_posix(), "schema_version": version}
@@ -261,6 +262,16 @@ def ann_import(
 
 
 @annotations_app.command("import-geojson")
-def ann_import_geojson(path: Path = typer.Option(..., "--geojson")) -> None:
-    """从 QGIS 导出的 GeoJSON 导入标注。"""
-    todo("annotations import --geojson", f"导入 GeoJSON 标注（{path}）", "TASK-0010", True)
+def ann_import_geojson(
+    path: Path = typer.Option(..., "--geojson"),
+    db: Path | None = typer.Option(None, "--db"),
+    json_output: bool = typer.Option(False, "--json"),
+) -> None:
+    """从 QGIS 导出的 annotations.geojson 导入标注（保留 attrs/names/rank/zoom）。"""
+
+    def body() -> dict[str, Any]:
+        config = load_config()
+        count = roundtrip.import_annotations(config, path, db_path=db)
+        return {"count": count, "path": path.as_posix()}
+
+    _run("annotations import --geojson", json_output, body)

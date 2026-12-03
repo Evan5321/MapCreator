@@ -14,7 +14,7 @@ from mapcreator.errors import DataValidationError
 from mapcreator.models import Annotation, AnnotationName
 from mapcreator.server.app import create_app
 
-LAYERS = ("land", "water", "parks", "terrain", "rivers", "roads", "transit")
+LAYERS = ("land", "water", "parks", "terrain", "landuse", "buildings", "rivers", "roads", "transit")
 
 
 def _client(tmp_path: Path) -> tuple[TestClient, Path, Path]:
@@ -117,6 +117,54 @@ def test_editor_db_scoped_by_data_root(tmp_path: Path) -> None:
     assert _editor_db_path(config, (tmp_path / "worlds" / "metro").resolve()) == (
         tmp_path / "var" / "editor-test" / "metro" / "annotations.db"
     )
+
+
+def _area_polygon(kind: str, slug: str) -> dict[str, object]:
+    return {
+        "id": f"anno.{kind}.{slug}",
+        "kind": kind,
+        "geometry_id": f"geo.{kind}.{slug}",
+        "lon": 12.1,
+        "lat": 8.1,
+        "rank": 4,
+        "label_mode": "none",
+        "revision": 1,
+        "names": [],
+        "geometry": {
+            "type": "Feature",
+            "id": f"geo.{kind}.{slug}",
+            "properties": {"kind": kind},
+            "geometry": {
+                "type": "Polygon",
+                "coordinates": [
+                    [
+                        [12.09, 8.09],
+                        [12.11, 8.09],
+                        [12.11, 8.11],
+                        [12.09, 8.11],
+                        [12.09, 8.09],
+                    ]
+                ],
+            },
+        },
+    }
+
+
+def test_nameless_building_and_area_saved_to_new_layers(tmp_path: Path) -> None:
+    client, _, data = _client(tmp_path)
+
+    building = client.post("/api/annotations", json=_area_polygon("building", "house1"))
+    assert building.status_code == 200, building.text
+    assert building.json()["annotation"]["label_mode"] == "none"
+    assert building.json()["annotation"]["names"] == []
+
+    area = client.post("/api/annotations", json=_area_polygon("landuse_area", "bluezone"))
+    assert area.status_code == 200, area.text
+
+    buildings = load_layer(data / "geometry" / "buildings.geojson", allowed=frozenset({"building"}))
+    assert [feature.id for feature in buildings] == ["geo.building.house1"]
+    landuse = load_layer(data / "geometry" / "landuse.geojson", allowed=frozenset({"landuse_area"}))
+    assert [feature.id for feature in landuse] == ["geo.landuse_area.bluezone"]
 
 
 def _write_export(build: Path, annotation_ids: list[str]) -> None:
