@@ -74,9 +74,7 @@ def import_geometry(config: AppConfig, directory: Path) -> int:
     return count
 
 
-def import_annotations(
-    config: AppConfig, path: Path, *, db_path: Path | None = None
-) -> int:
+def import_annotations(config: AppConfig, path: Path, *, db_path: Path | None = None) -> int:
     """从 `annotations.geojson` 导入标注（保留 attrs/names/rank/zoom）；返回条数。"""
     payload = _read_json(path)
     features = payload.get("features") if isinstance(payload, dict) else None
@@ -91,9 +89,7 @@ def import_annotations(
     target_db.parent.mkdir(parents=True, exist_ok=True)
     conn = repo.connect(target_db)
     try:
-        repo.init_schema(
-            conn, world_id=config.world.id, default_lang=config.world.default_lang
-        )
+        repo.init_schema(conn, world_id=config.world.id, default_lang=config.world.default_lang)
         for index, feature in enumerate(features):
             annotation = _parse_annotation(feature, path, index)
             repo.upsert_annotation(conn, annotation)

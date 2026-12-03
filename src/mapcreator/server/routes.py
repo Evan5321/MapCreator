@@ -149,9 +149,7 @@ def register_routes(
         with _db_session(db_path) as conn:
             annotation = repo.get_annotation(conn, annotation_id)
             relations = (
-                repo.get_relations_for_member(conn, annotation_id)
-                if annotation is not None
-                else []
+                repo.get_relations_for_member(conn, annotation_id) if annotation is not None else []
             )
         if annotation is None:
             raise HTTPException(

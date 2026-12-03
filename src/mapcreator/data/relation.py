@@ -56,9 +56,7 @@ def validate_relations(
 
             if member.role in {"stop", "platform"}:
                 if member.member_id not in annotation_ids:
-                    problems.append(
-                        f"{relation.id}: {member.role} 成员不存在：{member.member_id}"
-                    )
+                    problems.append(f"{relation.id}: {member.role} 成员不存在：{member.member_id}")
             elif member.role == "section" and member.member_id not in feature_ids:
                 problems.append(f"{relation.id}: section 几何不存在：{member.member_id}")
     return problems

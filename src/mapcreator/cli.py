@@ -27,9 +27,10 @@ from .cli_support import (
     todo,
 )
 from .config import load_config
-from .data.geometry import GeometryFeature, render_layer
+from .data.geometry import render_layer
 from .data.world import describe_world
 from .errors import DataValidationError, MapCreatorError, data_error_from
+from .models import GeometryFeature
 from .qgis import roundtrip
 from .schema_export import export_schemas
 
