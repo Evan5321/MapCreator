@@ -736,6 +736,47 @@ body.is-editing .label.is-clickable {
   opacity: 0.45;
 }
 
+.preset-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  margin: 6px 0 8px;
+}
+
+.preset-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 190px;
+  overflow: auto;
+}
+
+.preset-row {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.preset-apply {
+  flex: 1;
+  min-width: 0;
+}
+
+.preset-apply .list-title {
+  flex: 1;
+}
+
+.preset-apply .list-meta {
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.preset-delete {
+  height: auto;
+  min-height: 30px;
+}
+
 .editor-hint {
   margin: 8px 0 0;
   font-size: 11px;
