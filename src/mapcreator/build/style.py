@@ -70,6 +70,10 @@ def generate(config: AppConfig) -> dict[str, Any]:
         _outline("water", "water", surface.water_border),
         _fill("parks", "parks", surface.park),
         _fill("terrain", "terrain", surface.terrain),
+        _kind_fill("landuse", "landuse_area", surface.landuse_fill, opacity=0.55, minzoom=10),
+        _kind_outline("landuse", "landuse_area", surface.landuse_border, minzoom=10),
+        _kind_fill("building", "building", surface.building_fill, opacity=0.95, minzoom=15),
+        _kind_outline("building", "building", surface.building_border, width=0.6, minzoom=15),
         {
             "id": "river",
             "type": "line",
@@ -145,6 +149,8 @@ def _annotation_layers(config: AppConfig) -> list[dict[str, Any]]:
     """每个 kind 一层圆圈：`kinds.toml` 的 zoom 区间映射为 minzoom/maxzoom（D-018）。"""
     layers: list[dict[str, Any]] = []
     for name, kind in sorted(config.kinds.items()):
+        if kind.label_mode == "none":
+            continue
         layer: dict[str, Any] = {
             "id": f"annotation-{name}",
             "type": "circle",
@@ -187,3 +193,45 @@ def _outline(layer_id: str, layer: str, color: str) -> dict[str, Any]:
         "filter": ["==", ["get", "layer"], layer],
         "paint": {"line-color": color, "line-width": 1.2},
     }
+
+
+def _kind_fill(
+    layer_id: str,
+    kind: str,
+    color: str,
+    *,
+    opacity: float = 0.9,
+    minzoom: float | None = None,
+) -> dict[str, Any]:
+    """按 `kind` 过滤的面图层；同一数据图层可以承载多个面类型。"""
+    layer: dict[str, Any] = {
+        "id": f"{layer_id}-fill",
+        "type": "fill",
+        "source": "geometry",
+        "filter": ["==", ["get", "kind"], kind],
+        "paint": {"fill-color": color, "fill-opacity": opacity},
+    }
+    if minzoom is not None:
+        layer["minzoom"] = minzoom
+    return layer
+
+
+def _kind_outline(
+    layer_id: str,
+    kind: str,
+    color: str,
+    *,
+    width: float = 1.2,
+    minzoom: float | None = None,
+) -> dict[str, Any]:
+    """按 `kind` 过滤的面描边图层。"""
+    layer: dict[str, Any] = {
+        "id": f"{layer_id}-outline",
+        "type": "line",
+        "source": "geometry",
+        "filter": ["==", ["get", "kind"], kind],
+        "paint": {"line-color": color, "line-width": width},
+    }
+    if minzoom is not None:
+        layer["minzoom"] = minzoom
+    return layer

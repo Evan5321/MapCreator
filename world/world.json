@@ -11,6 +11,8 @@
     { "id": "water", "file": "geometry/water.geojson", "geometry": ["Polygon", "MultiPolygon"], "order": 20 },
     { "id": "parks", "file": "geometry/parks.geojson", "geometry": ["Polygon", "MultiPolygon"], "order": 30 },
     { "id": "terrain", "file": "geometry/terrain.geojson", "geometry": ["Polygon", "LineString"], "order": 40 },
+    { "id": "landuse", "file": "geometry/landuse.geojson", "geometry": ["Polygon", "MultiPolygon"], "order": 45 },
+    { "id": "buildings", "file": "geometry/buildings.geojson", "geometry": ["Polygon", "MultiPolygon"], "order": 48 },
     { "id": "rivers", "file": "geometry/rivers.geojson", "geometry": ["LineString", "MultiLineString"], "order": 50 },
     { "id": "roads", "file": "geometry/roads.geojson", "geometry": ["LineString", "MultiLineString"], "order": 60 },
     { "id": "transit", "file": "geometry/transit.geojson", "geometry": ["LineString", "MultiLineString"], "order": 70 }

@@ -11,7 +11,7 @@ from mapcreator.config import load_config
 from mapcreator.data.annotations import read_attrs_schema, validate_attrs
 from mapcreator.errors import ConfigurationError
 
-# docs/DATA_SPEC.md §8：28 个 kind 的 (rank, min_zoom, max_zoom)
+# docs/DATA_SPEC.md §8：30 个 kind 的 (rank, min_zoom, max_zoom)
 DATA_SPEC_KINDS: dict[str, tuple[int, float, float]] = {
     "continent": (1, 0, 8),
     "ocean": (1, 0, 7),
@@ -29,6 +29,8 @@ DATA_SPEC_KINDS: dict[str, tuple[int, float, float]] = {
     "village": (4, 10, 17),
     "district": (4, 10, 17),
     "park": (4, 10, 17),
+    "building": (4, 15, 17),
+    "landuse_area": (3, 10, 17),
     "metro_line": (3, 9, 15),
     "road": (4, 9, 15),
     "station": (4, 11, 17),
@@ -79,6 +81,8 @@ def test_loads_four_toml_and_matches_data_spec(repo_root: Path) -> None:
         "label.facility",
         "label.commerce",
         "label.government",
+        "label.building",
+        "label.landuse",
     }
 
 

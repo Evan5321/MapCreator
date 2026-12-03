@@ -39,7 +39,13 @@ const TOOLS = [
 const KIND_PREFERENCES = {
   Point: ['city', 'town', 'village', 'poi', 'station'],
   LineString: ['road', 'street', 'river', 'transit', 'rail'],
-  Polygon: ['park', 'lake', 'region', 'island', 'reserve'],
+  Polygon: ['landuse_area', 'park', 'lake', 'region', 'island', 'reserve'],
+};
+
+/** 工具默认 kind：多边形优先画区域，矩形优先画单体建筑。 */
+const MODE_KIND_PREFERENCES = {
+  polygon: KIND_PREFERENCES.Polygon,
+  rectangle: ['building', 'landuse_area', 'park', 'lake'],
 };
 
 /** 绘制模式与其产出要素的几何类型（用于过滤辅助点）。 */
@@ -103,7 +109,7 @@ const SELECT_FLAGS = {
  *   map: import('maplibre-gl').Map,
  *   world: {
  *     world: { default_lang: string, languages: string[] },
- *     kinds: Record<string, { rank?: number, color?: string }>,
+ *     kinds: Record<string, { rank?: number, color?: string, label_mode?: 'point' | 'line' | 'none' }>,
  *   },
  *   persistent?: boolean,
  *   onStatus?: (text: string) => void,
@@ -367,7 +373,7 @@ export function createEditor({
     if (findByTerraId(id)) return;
     const feature = draw.getSnapshotFeature(id);
     if (!feature || feature.geometry.type !== EXPECTED_GEOMETRY[mode]) return;
-    const draft = createDraft(id, feature);
+    const draft = createDraft(id, feature, mode);
     drafts.set(draft.key, draft);
     // 延后切模式，避免在 Terra Draw 的模式回调里重入。
     setTimeout(() => {
@@ -388,7 +394,7 @@ export function createEditor({
           const feature = draw.getSnapshotFeature(id);
           if (!feature || feature.geometry.type !== 'Point') continue;
           if (findByTerraId(id)) continue;
-          const draft = createDraft(id, feature);
+          const draft = createDraft(id, feature, 'point');
           drafts.set(draft.key, draft);
           setTimeout(() => {
             if (!findByTerraId(id)) return;
@@ -689,6 +695,7 @@ export function createEditor({
     const warnings = [];
 
     for (const draft of drafts.values()) {
+      applyLabelMode(draft);
       const problem = exportProblem(draft);
       if (problem) {
         warnings.push(`${draft.annotationId ?? draft.key}：${problem}`);
@@ -772,6 +779,7 @@ export function createEditor({
     if (!stored) return;
     if (!persistent) {
       Object.assign(stored, draft);
+      applyLabelMode(stored);
       finalizeIds(stored);
       inspector.open(stored);
       selectedKey = stored.key;
@@ -783,6 +791,7 @@ export function createEditor({
     }
     const next = /** @type {Draft} */ (clone(draft));
     syncAnchor(next);
+    applyLabelMode(next);
     const problem = exportProblem(next);
     if (problem) throw new Error(problem);
     finalizeIds(next);
@@ -867,23 +876,24 @@ export function createEditor({
    * @param {any} feature
    * @returns {Draft}
    */
-  function createDraft(terraId, feature) {
+  function createDraft(terraId, feature, mode) {
     const geometryType = String(feature.geometry?.type ?? 'Point');
     const anchor = anchorOf(feature.geometry);
+    const kind = pickKind(mode, geometryType);
     geometrySignatures.set(String(terraId), geometrySignature(feature));
     return {
       key: `terra:${terraId}`,
       terraId,
       annotationId: null,
       geometryId: null,
-      kind: pickKind(geometryType),
+      kind,
       names: [{ lang: world.world.default_lang, name: '', role: 'name', is_primary: true }],
       rank: 3,
       min_zoom: null,
       max_zoom: null,
       description: '',
       attrs: {},
-      labelMode: geometryType === 'Point' ? 'point' : 'line',
+      labelMode: labelModeFor(kind, geometryType),
       origin: 'draft',
       revision: 1,
       parentId: null,
@@ -1177,9 +1187,9 @@ export function createEditor({
     updateHistoryButtons();
   }
 
-  /** @param {string} geometryType */
-  function pickKind(geometryType) {
-    const preferred = KIND_PREFERENCES[geometryType] ?? [];
+  /** @param {string} mode @param {string} geometryType */
+  function pickKind(mode, geometryType) {
+    const preferred = MODE_KIND_PREFERENCES[mode] ?? KIND_PREFERENCES[geometryType] ?? [];
     for (const kind of preferred) {
       if (kind in world.kinds) return kind;
     }
@@ -1187,6 +1197,31 @@ export function createEditor({
       (a, b) => (world.kinds[a]?.rank ?? 99) - (world.kinds[b]?.rank ?? 99) || a.localeCompare(b),
     );
     return sorted[0] ?? 'city';
+  }
+
+  /**
+   * 线/面草稿的 label_mode：kind 声明 none 时无名，否则沿用 line。
+   * @param {string} kind
+   * @param {string} geometryType
+   * @returns {'point' | 'line' | 'none'}
+   */
+  function labelModeFor(kind, geometryType) {
+    if (geometryType === 'Point') return 'point';
+    return world.kinds[kind]?.label_mode === 'none' ? 'none' : 'line';
+  }
+
+  /** @param {Draft} draft */
+  function applyLabelMode(draft) {
+    draft.labelMode = labelModeFor(draft.kind, geometryTypeOf(draft));
+  }
+
+  /** @param {Draft} draft @returns {string} */
+  function geometryTypeOf(draft) {
+    if (draft.terraId !== null) {
+      const feature = draw.getSnapshotFeature(draft.terraId);
+      if (feature?.geometry?.type) return String(feature.geometry.type);
+    }
+    return draft.labelMode === 'point' ? 'Point' : 'Polygon';
   }
 
   /** 几何签名：坐标系化的 GeoJSON，用于判断拖动是否真正改变了几何。 */
@@ -1240,8 +1275,10 @@ export function createEditor({
   function exportProblem(draft) {
     if (!draft.kind) return '缺少 kind';
     const named = draft.names.filter((name) => name.name);
-    if (named.length === 0) return '缺少名称';
-    if (named.filter((name) => name.is_primary).length !== 1) return '必须恰好一个主名';
+    if (draft.labelMode !== 'none' && named.length === 0) return '缺少名称';
+    if (named.length > 0 && named.filter((name) => name.is_primary).length !== 1) {
+      return '必须恰好一个主名';
+    }
     if (named.some((name) => !name.lang)) return '存在缺少语种的名称';
     if (!Number.isInteger(draft.rank) || draft.rank < 1 || draft.rank > 5) return 'rank 非法';
     if (draft.min_zoom !== null && draft.max_zoom !== null && draft.min_zoom > draft.max_zoom) {

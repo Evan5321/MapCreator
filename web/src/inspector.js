@@ -50,6 +50,7 @@ const LANG_PATTERN = /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$/;
  *     world: { default_lang: string, languages: string[] },
  *     kinds: Record<string, {
  *       rank?: number,
+ *       label_mode?: 'point' | 'line' | 'none',
  *       attrs_schema?: {
  *         properties?: Record<string, AttrRule>,
  *         additionalProperties?: boolean,
@@ -228,7 +229,9 @@ export function createInspector({ world, onSave, onCancel, onDelete }) {
       failed = true;
     }
     const named = next.names.filter((item) => item.name);
-    if (named.length === 0) {
+    const kindMode = world.kinds[next.kind]?.label_mode;
+    const namelessAllowed = kindMode === 'none' && state.draft.labelMode !== 'point';
+    if (named.length === 0 && !namelessAllowed) {
       setError('names', '至少填写一个名称');
       failed = true;
     }

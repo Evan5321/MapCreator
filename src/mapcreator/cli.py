@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 import typer
+from pydantic import ValidationError
 
 from . import __version__
 from . import doctor as doctor_mod
@@ -26,8 +27,11 @@ from .cli_support import (
     todo,
 )
 from .config import load_config
+from .data.geometry import render_layer
 from .data.world import describe_world
-from .errors import MapCreatorError
+from .errors import DataValidationError, MapCreatorError, data_error_from
+from .models import GeometryFeature
+from .qgis import roundtrip
 from .schema_export import export_schemas
 
 app = typer.Typer(
@@ -187,7 +191,8 @@ def validate(
         counts = payload["counts"]
         typer.echo(
             f"{payload['world']['name']}：几何 {counts['geometry_total']} 条，"
-            f"标注 {counts['annotation_total']} 个"
+            f"标注 {counts['annotation_total']} 个，"
+            f"关系 {counts['relation_total']} 条"
         )
     finish(
         "validate",
@@ -343,19 +348,97 @@ def setup(json_output: bool = typer.Option(False, "--json")) -> None:
 
 
 @app.command(name="format")
-def format_all(json_output: bool = typer.Option(False, "--json")) -> None:
-    """归一化 GeoJSON 文本（稳定排序、6 位小数）。"""
-    todo("format", "格式化", "TASK-0010", json_output)
+def format_all(
+    directory: Path | None = typer.Option(None, "--dir", help="目标目录（默认 <仓库根>/world）。"),
+    check: bool = typer.Option(False, "--check", help="只比对不写；未规范化时退出码 1。"),
+    json_output: bool = typer.Option(False, "--json"),
+) -> None:
+    """归一化 GeoJSON 文本（稳定排序、6 位小数、一个要素一行）。"""
+    started = time.perf_counter()
+    try:
+        config = load_config()
+        root = (directory or config.root / "world").resolve()
+        changed: list[str] = []
+        for path in sorted(root.rglob("*.geojson")):
+            rendered = render_layer(path, _read_geojson_features(path))
+            if rendered == path.read_text(encoding="utf-8"):
+                continue
+            changed.append(path.as_posix())
+            if not check:
+                path.write_text(rendered, encoding="utf-8", newline="\n")
+    except MapCreatorError as exc:
+        finish(
+            "format",
+            as_json=json_output,
+            started=started,
+            errors=[exc.to_dict()],
+            exit_code=exit_code_for(exc),
+        )
+    finish(
+        "format",
+        as_json=json_output,
+        started=started,
+        warnings=[f"{len(changed)} 个文件未规范化"] if check and changed else [],
+        extra={"changed": changed, "check": check},
+        exit_code=1 if check and changed else 0,
+    )
+
+
+def _read_geojson_features(path: Path) -> list[GeometryFeature]:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise DataValidationError(
+            code="GEOJSON_INVALID_JSON",
+            message=f"{path.name}: JSON 解析失败：{exc.msg}（第 {exc.lineno} 行）",
+            path=path,
+            remediation="修复 JSON 语法后重试",
+        ) from exc
+    items = payload.get("features") if isinstance(payload, dict) else payload
+    if not isinstance(items, list):
+        raise DataValidationError(
+            code="GEOJSON_INVALID_ROOT",
+            message=f"{path.name}: 需要 features 数组",
+            path=path,
+            remediation="写成 FeatureCollection",
+        )
+    features: list[GeometryFeature] = []
+    for index, item in enumerate(items):
+        try:
+            features.append(GeometryFeature.model_validate(item))
+        except ValidationError as exc:
+            raise data_error_from(exc, path=path, index=index) from exc
+    return features
 
 
 @app.command()
 def export(
     static: bool = typer.Option(False, "--static"),
     qgis: bool = typer.Option(False, "--qgis"),
-    out: Path = typer.Option(Path("dist"), "--out"),
+    out: Path = typer.Option(Path("build/qgis"), "--out"),
+    json_output: bool = typer.Option(False, "--json"),
 ) -> None:
-    """导出（静态站点推迟到 M5 之后；QGIS 见 TASK-0010）。"""
-    todo("export", f"导出（static={static}, qgis={qgis}, out={out}）", "TASK-0010", True)
+    """导出 QGIS 工作目录（--static 推迟到 M5 之后）。"""
+    started = time.perf_counter()
+    if static and not qgis:
+        todo("export --static", "静态站点导出", "TASK-0011", json_output)
+    try:
+        config = load_config()
+        written = roundtrip.export(config, out)
+    except MapCreatorError as exc:
+        finish(
+            "export",
+            as_json=json_output,
+            started=started,
+            errors=[exc.to_dict()],
+            exit_code=exit_code_for(exc),
+        )
+    finish(
+        "export",
+        as_json=json_output,
+        started=started,
+        artifacts=[path.as_posix() for path in written.values()],
+    )
 
 
 @app.command()
@@ -371,9 +454,24 @@ def backup(out: Path = typer.Option(Path("backups"), "--out")) -> None:
 
 
 @geometry_app.command("import")
-def geo_import(directory: Path = typer.Option(..., "--dir")) -> None:
-    """导入 QGIS 编辑后的几何目录。"""
-    todo("geometry import", f"导入几何（{directory}）", "TASK-0010", True)
+def geo_import(
+    directory: Path = typer.Option(..., "--dir"),
+    json_output: bool = typer.Option(False, "--json"),
+) -> None:
+    """导入 QGIS 编辑后的几何目录（文件名须为 world.json 的 layer.id）。"""
+    started = time.perf_counter()
+    try:
+        config = load_config()
+        count = roundtrip.import_geometry(config, directory)
+    except MapCreatorError as exc:
+        finish(
+            "geometry import",
+            as_json=json_output,
+            started=started,
+            errors=[exc.to_dict()],
+            exit_code=exit_code_for(exc),
+        )
+    finish("geometry import", as_json=json_output, started=started, extra={"count": count})
 
 
 def run() -> None:

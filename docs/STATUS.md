@@ -1,11 +1,19 @@
 # 项目状态（STATUS）
 
-- **当前分支**：`feat/task-0009-editor-persistence`（编辑落库阶段 B/C）
-- **当前里程碑**：M1、M2 完成（TASK-0003 ~ TASK-0008）；**M3 完成**（TASK-0013、TASK-0009 阶段 A/B/C、TASK-0015）；正式库写入待人类终端验收
-- **最近更新**：2026-12-02
+- **当前分支**：`feat/task-0010-relation-qgis`（M4 relation 与 QGIS 往返）
+- **当前里程碑**：M1、M2 完成（TASK-0003 ~ TASK-0008）；**M3 完成**（TASK-0013、TASK-0009 阶段 A/B/C、TASK-0015）；**M4 编码完成、待验收**（TASK-0010 Task 1–9）
+- **最近更新**：2026-12-03
 - **维护规则**：每完成一个任务更新本文件；只写事实与证据，不写计划口号（计划在 `TODO.md`）。
 
 ## 已完成
+
+- **建筑与区域图层（2026-12-03）**：
+  - 新增两个独立面图层，不复用 `parks`：`buildings.geojson`（kind `building`，灰色，z15–17）与 `landuse.geojson`（kind `landuse_area`，蓝色，z10–17）；均为 `label_mode="none"`，无名称、仅位置渲染。
+  - 配置/样式：[kinds.toml](../config/kinds.toml) 新增 2 个 kind；[palette.toml](../config/palette.toml)/[palette.py](../src/mapcreator/palette.py) 增加填充与描边色；[geometry.py](../src/mapcreator/data/geometry.py) 注册 `landuse`/`buildings`；[style.py](../src/mapcreator/build/style.py) 按 `kind` 生成蓝色区域与灰色建筑图层；[layers.js](../web/src/layers.js) 增加“区域/建筑”开关。
+  - 编辑器：[editor.js](../web/src/editor.js) 多边形默认 `landuse_area`、矩形默认 `building`；`label_mode=none` 的线/面允许不填名称；[inspector.js](../web/src/inspector.js) 同步放宽名称校验。
+  - 数据：[world/world.json](../world/world.json) 与 [worlds/metro/world.json](../worlds/metro/world.json) 登记新图层，并补空 `FeatureCollection`。
+  - 验证：`uv run pytest tests -q` → 95 passed, 1 skipped；`uv run ruff check src tests`、`npm run check` 通过；`describe --root world --json` 正常列出 30 个 kind 与 `landuse`/`buildings`（各 0 要素）。`mypy src` 仍有 1 个既有错误（`cli.py` 从 `data.geometry` 导入 `GeometryFeature`，属未提交的 M4 改动，与本次无关）。
+  - 未验证：浏览器截图（新图层当前无数据，需先绘制或导入建筑/区域后再看渲染效果）。
 
 - **M3 编辑器全面验收测试（2026-12-02）**：
   - 端到端脚本 `var/tmp/acceptance_full_e2e.py`（8 阶段，64 项断言）对编辑落库做全面回归：编辑界面数据读取、点/线/面移动与更改、点/线/面名称渲染、点/线/面删除与数据库操作、DB 读写、跨浏览/编辑数据传输、未保存退出确认。
@@ -184,13 +192,14 @@
 
 ## 下一步
 
-1. **提交**：由人类审阅并提交 `feat/task-0009-editor-persistence`；`build/`、`web/dist/`、DB、截图和 `var/` 证据不入库。
+1. **提交**：由人类审阅并提交 `feat/task-0010-relation-qgis`（工作区改动尚未提交）；`build/`、`web/dist/`、DB、截图和 `var/` 证据不入库。
 2. **正式库验收**：人类终端运行 `uv run mapcreator serve --enable-edit`，在 UI 创建/修改/删除后确认写入 `world/annotations.db`；Agent 未写真实正式库。
 3. **修复数据**：默认 `world/annotations.json` 的 `anno.metro_line.blue → geo.metro.blue` 悬空引用（需人类确认补几何还是改引用，属改真源）。
-4. **TASK-0011**：把 `var/tmp/*_e2e*.py` 的断言固化为正式 Playwright E2E，并接入 `check --full`；**TASK-0012** 性能优化。
+4. **TASK-0010 验收**：人类终端跑 `ruff check src` / `ruff format --check src` / `mypy src` / `pytest tests -q`；用 `serve --editable` 经 API 建 5 站线路并 `build` 验证渲染、详情 `relations` 与删除后消失；`export --qgis` → `annotations import --geojson` 往返校验 attrs/names/rank/zoom；`format --check`。通过后进入 **TASK-0011** 与 **TASK-0012**。
 
 ## 最近证据
 
+- **TASK-0010 编码（2026-12-03，`feat/task-0010-relation-qgis`，未提交、未验证）**：新增 `db/audit.py`、`db/relation_store.py`、`data/relation.py`、`server/relation_routes.py`；`models` 增 `Relation`/`RelationMember`；DB `schema_version=2`（`audit_log` + 迁移 `0002`）；`store` 写路径同事务写审计；`build` 输出 `relations.json` 与 `manifest.counts.relation_total`；只读 `GET /api/relations[/{id}]`、编辑 `POST/PATCH/DELETE`；`export --qgis`、`geometry import`、`annotations import --geojson`、`format [--check]` 实装。已跑：`pytest tests/unit/test_relation_store.py tests/unit/test_audit.py tests/unit/test_db_migrate.py` → 8 passed；`ruff check/format --check src tests` 通过（均为 Task 2 时点）。**Task 3–9 与全部门禁/端到端未跑**。
 - M3 编辑器全面验收（2026-12-02，`feat/task-0009-editor-persistence`，`serve --port 8781 --editable --root worlds/metro`）：`var/tmp/acceptance_full_e2e.py` **64 项全通过**，console/page 错误 `[]`。门禁：`ruff check src` → All checks passed；`mypy src` → 35 文件无问题；`npm run check` → 20 files、0 问题；`pytest tests -q` → 51 passed, 1 skipped（14 failed + 20 errors 全部为 Agent 沙箱拦截 SQLite 热日志 / `os.unlink` 所致，非产品回归，DB 用例需人类终端补跑）。截图 `var/screenshots/acceptance-01..09-*.png` 已逐张读取核对。报告见 [docs/ACCEPTANCE_TEST_REPORT.md](ACCEPTANCE_TEST_REPORT.md)。
 - TASK-0009 B/C 门禁（2026-11-30，`feat/task-0009-editor-persistence`）：`ruff check . --no-cache` 全通过；`ruff format --check .` 72 文件已格式化；`mypy src` 34 文件无问题；`pytest tests -q` → **80 passed, 1 skipped**（跳过项为 TASK-0011 E2E 占位）；`npm run check` → 20 files、0 问题；`npm run build` → 22 modules、`dist/assets/index-B7GoFhFe.js`。
 - TASK-0009 B/C 浏览器落库验收（Playwright，1280×720，`http://127.0.0.1:8769`，`serve --editable`）：`var/tmp/editor_persistence_e2e.py` **27 项全通过**；临时库首次播种 107 标注 / 18 几何，进入编辑一次载入并注入 Terra Draw；既有标注 PATCH 后 revision +1；外部更新后旧 revision PATCH → 409 且属性表单就地显示；点/线/面各创建一条并刷新后仍在（线/面几何仍在）；冲突写入未覆盖外部更新；删除点后 API 集合移除且库中 `deleted_at` 有值；`world/annotations.db` 修改时间不变。除预期 409 外无 console/page 错误。截图 `var/screenshots/editor-existing-loaded-1280.png`、`editor-persisted-reload-1280.png`（已读取核对）。验收后已清理临时库中的测试记录，保留播种的 107 标注 / 18 几何；`var/` 未提交。

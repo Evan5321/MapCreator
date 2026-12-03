@@ -56,7 +56,7 @@ def test_mini_world_counts_and_bounds(mini_world: Path) -> None:
 
     # 外扩 0.05 后的 bounds；与 world.toml 的 bounds_padding 一致
     assert payload["bounds"] == [9.95, 6.95, 14.55, 11.05]
-    assert len(payload["kinds"]) == 28
+    assert len(payload["kinds"]) == 30
     assert [band["name"] for band in payload["bands"]] == [
         "z0-3",
         "z4-6",

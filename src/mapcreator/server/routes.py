@@ -21,7 +21,6 @@ from ..config import AppConfig
 from ..data.annotations import read_attrs_schema
 from ..db import repo
 from ..errors import DataValidationError, MapCreatorError
-from ..models import Annotation
 from . import live_data
 from .editing import EditStore
 
@@ -146,8 +145,22 @@ def register_routes(
 
     @app.get("/api/annotations/{annotation_id}")
     def annotation_detail(annotation_id: str) -> dict[str, Any]:
-        """标注详情（全部名称 + attrs + 有效 zoom）。名称只从 SQLite 读（D-016）。"""
-        annotation = _load_annotation(annotation_id)
+        """标注详情（名称 + attrs + 有效 zoom + 所属 relation）。名称只从 SQLite 读（D-016）。"""
+        with _db_session(db_path) as conn:
+            annotation = repo.get_annotation(conn, annotation_id)
+            relations = (
+                repo.get_relations_for_member(conn, annotation_id) if annotation is not None else []
+            )
+        if annotation is None:
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "code": "ANNOTATION_NOT_FOUND",
+                    "message": f"标注不存在或已删除：{annotation_id}",
+                    "feature_id": annotation_id,
+                    "remediation": "核对 ID 是否来自 /api/data/{band} 的 feature.id",
+                },
+            )
         kind = config.kinds.get(annotation.kind)
         min_zoom = annotation.min_zoom
         max_zoom = annotation.max_zoom
@@ -174,11 +187,41 @@ def register_routes(
             "revision": annotation.revision,
             "names": [name.model_dump() for name in annotation.names],
             "primary_name": primary.name if primary is not None else None,
+            "relations": relations,
             "default_lang": config.world.default_lang,
             "color": config.palette.label_tokens[kind.color_token].color
             if kind is not None
             else None,
         }
+
+    @app.get("/api/relations")
+    def list_relations() -> dict[str, Any]:
+        """全部 relation（只读与编辑模式均可用）；成员按 seq 升序。"""
+        with _db_session(db_path) as conn:
+            try:
+                relations = repo.list_relations(conn)
+            except DataValidationError as exc:
+                raise HTTPException(status_code=400, detail=exc.to_dict()) from exc
+        return {
+            "items": [relation.model_dump(mode="json") for relation in relations],
+            "total": len(relations),
+        }
+
+    @app.get("/api/relations/{relation_id}")
+    def relation_detail(relation_id: str) -> dict[str, Any]:
+        with _db_session(db_path) as conn:
+            relation = repo.get_relation(conn, relation_id)
+        if relation is None:
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "code": "RELATION_NOT_FOUND",
+                    "message": f"relation 不存在：{relation_id}",
+                    "feature_id": relation_id,
+                    "remediation": "核对 id，或先 GET /api/relations 查看列表",
+                },
+            )
+        return {"relation": relation.model_dump(mode="json")}
 
     @app.get("/api/search")
     def search_annotations(
@@ -231,21 +274,6 @@ def register_routes(
         except DataValidationError as exc:
             status = 503 if exc.code == "DB_MISSING" else 400
             raise HTTPException(status_code=status, detail=exc.to_dict()) from exc
-
-    def _load_annotation(annotation_id: str) -> Annotation:
-        with _db_session(db_path) as conn:
-            annotation = repo.get_annotation(conn, annotation_id)
-        if annotation is None:
-            raise HTTPException(
-                status_code=404,
-                detail={
-                    "code": "ANNOTATION_NOT_FOUND",
-                    "message": f"标注不存在或已删除：{annotation_id}",
-                    "feature_id": annotation_id,
-                    "remediation": "核对 ID 是否来自 /api/data/{band} 的 feature.id",
-                },
-            )
-        return annotation
 
 
 @contextmanager

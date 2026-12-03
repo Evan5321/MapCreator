@@ -24,6 +24,18 @@ export const BASE_GROUPS = [
       },
       { id: 'parks', title: '公园绿地', layers: ['parks-fill'], paint: ['fill-color'] },
       { id: 'terrain', title: '地形', layers: ['terrain-fill'], paint: ['fill-color'] },
+      {
+        id: 'landuse',
+        title: '区域',
+        layers: ['landuse-fill', 'landuse-outline'],
+        paint: ['fill-color'],
+      },
+      {
+        id: 'buildings',
+        title: '建筑',
+        layers: ['building-fill', 'building-outline'],
+        paint: ['fill-color'],
+      },
     ],
   },
   {

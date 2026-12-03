@@ -10,17 +10,28 @@
 - 不绕过触发器直接删 FTS/RTree 行。
 """
 
+from .audit import append_audit, list_audit
 from .core import (
     JOURNAL_MODES,
+    MIGRATIONS_DIR,
     SCHEMA_SQL,
     SCHEMA_VERSION,
     connect,
     get_meta,
     init_schema,
+    migrate,
     schema_version,
 )
 from .dump import check_search_text, dump_sql, rebuild_indexes, restore_sql, verify_dump
 from .query import MAX_ROWS, run_readonly_sql, validate_readonly_sql
+from .relation_store import (
+    create_relation,
+    delete_relation,
+    get_relation,
+    get_relations_for_member,
+    list_relations,
+    update_relation,
+)
 from .store import (
     all_annotations,
     export_annotations,
@@ -37,16 +48,25 @@ from .store import (
 __all__ = [
     "JOURNAL_MODES",
     "MAX_ROWS",
+    "MIGRATIONS_DIR",
     "SCHEMA_SQL",
     "SCHEMA_VERSION",
     "all_annotations",
+    "append_audit",
     "check_search_text",
     "connect",
+    "create_relation",
+    "delete_relation",
     "dump_sql",
     "export_annotations",
     "get_annotation",
     "get_meta",
+    "get_relation",
+    "get_relations_for_member",
     "init_schema",
+    "list_audit",
+    "list_relations",
+    "migrate",
     "names_for",
     "rebuild_indexes",
     "recompute_search_text",
@@ -57,6 +77,7 @@ __all__ = [
     "search",
     "search_text_for",
     "soft_delete",
+    "update_relation",
     "upsert_annotation",
     "validate_readonly_sql",
     "verify_dump",

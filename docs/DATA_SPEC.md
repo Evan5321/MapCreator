@@ -55,6 +55,8 @@
 | `roads.geojson` | LineString/MultiLineString | `road` `street` `trail` | `road_class` ∈ 1–5, `surface` ∈ {paved, unpaved} |
 | `transit.geojson` | LineString/MultiLineString | `metro` `bus` `rail` | `mode` ∈ {metro, bus, rail}, `line_color` `#RRGGBB` |
 | `parks.geojson` | Polygon/MultiPolygon | `park` `reserve` `garden` | `protected` ∈ {true, false} |
+| `landuse.geojson` | Polygon/MultiPolygon | `landuse_area` | — |
+| `buildings.geojson` | Polygon/MultiPolygon | `building` | — |
 
 ## 4. SQLite schema
 
@@ -163,13 +165,14 @@ FTS/RTree 由 `annotation` 上的 `AFTER INSERT/UPDATE/DELETE` 触发器维护�
 - 简化用 `shapely.simplify(tol, preserve_topology=True)`。
 - 标注进入其 `[min_zoom, max_zoom]` 覆盖到的每个带；带内仍用 style filter 精确判定。
 
-## 8. kind 注册表（28 个）
+## 8. kind 注册表（30 个）
 
 | 组 | kind（rank/min/max） |
 |---|---|
 | 自然 | `continent`(1/0/8) `ocean`(1/0/7) `sea`(2/3/9) `lake`(3/8/14) `island`(3/5/12) `mountain_range`(2/2/9) `peak`(3/6/15) `forest`(4/8/14) |
 | 自然（线） | `river`(3/5/14) |
 | 人文 | `country`(1/2/8) `region`(2/3/10) `city`(2/4/13) `town`(3/8/15) `village`(4/10/17) `district`(4/10/17) `park`(4/10/17) |
+| 建筑 / 区域 | `building`(4/15/17) `landuse_area`(3/10/17)，均为 `label_mode=none`，只做位置渲染 |
 | 交通 | `metro_line`(3/9/15，线) `road`(4/9/15，线) `station`(4/11/17) `airport`(4/10/17) `port`(4/10/17) |
 | 设施 | `hospital`(4/12/17) `school`(4/12/17) `university`(4/12/17) `museum`(5/13/17) `temple`(5/13/17) `market`(5/13/17，商场) `government`(4/12/17，政务机构) |
 

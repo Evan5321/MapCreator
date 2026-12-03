@@ -16,6 +16,7 @@ from ..config import AppConfig, load_config
 from . import static
 from .edit_routes import register_edit_routes
 from .editing import EditStore, assert_build_matches_db
+from .relation_routes import register_relation_write_routes
 from .routes import register_routes
 
 
@@ -67,6 +68,7 @@ def create_app(
         store.assert_matches_build()
         app.state.edit_store = store
         register_edit_routes(app, store=store)
+        register_relation_write_routes(app, store=store)
     else:
         assert_build_matches_db(config=config, build_dir=resolved_build, db_path=resolved_db)
 

@@ -148,6 +148,23 @@ icon = "park"
 color_token = "label.nature"
 attrs_schema = "schemas/kinds/park.schema.json"
 
+# ---------- 建筑 / 区域（无名称，仅位置渲染） ----------
+[kinds.building]
+label_mode = "none"
+default_rank = 4
+default_min_zoom = 15.0
+default_max_zoom = 17.0
+color_token = "label.building"
+attrs_schema = "schemas/kinds/_empty.schema.json"
+
+[kinds.landuse_area]
+label_mode = "none"
+default_rank = 3
+default_min_zoom = 10.0
+default_max_zoom = 17.0
+color_token = "label.landuse"
+attrs_schema = "schemas/kinds/_empty.schema.json"
+
 # ---------- 交通 ----------
 [kinds.metro_line]
 label_mode = "line"

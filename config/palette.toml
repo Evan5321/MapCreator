@@ -9,6 +9,10 @@ water = "#2f6f9e"
 water_border = "#4a8fbd"
 park = "#4a7c4f"
 terrain = "#2e5138"
+landuse_fill = "#3f6f9e"
+landuse_border = "#6fa3cc"
+building_fill = "#8f97a3"
+building_border = "#5d646e"
 
 [line]
 river = "#4a8fbd"
@@ -51,6 +55,12 @@ color = "#a678f0"
 
 ["label.government"]
 color = "#e0525a"
+
+["label.building"]
+color = "#9aa3ae"
+
+["label.landuse"]
+color = "#4a8fc4"
 
 [poi]
 halo = "#0b1020"

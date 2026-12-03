@@ -17,15 +17,16 @@ from .. import __version__
 from ..config import AppConfig
 from ..data.annotations import load_annotations
 from ..data.geometry import normalize, round_coord, validate_geometry
+from ..data.relation import load_relations, validate_relations
 from ..data.world import derive_bounds, load_features, load_world
 from ..errors import DataValidationError
-from ..models import Annotation, GeometryFeature, WorldDocument
+from ..models import Annotation, GeometryFeature, Relation, WorldDocument
 from . import manifest as manifest_mod
 from . import style as style_mod
 from .bands import MAX_LABELS_PER_BAND, label_name, labels_for_band, resolved_zoom
 
 TASK = "TASK-0005"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 TMP_DIR_NAME = ".tmp-build"
 CONFIG_FILES = ("world.toml", "kinds.toml", "zoom_bands.toml", "palette.toml")
 
@@ -66,6 +67,7 @@ def run(
             "counts": {
                 "geometry_total": len(data["features"]),
                 "annotation_total": len(data["annotations"]),
+                "relation_total": len(data["relations"]),
                 "by_layer": data["by_layer"],
                 "labels_by_band": label_counts,
             },
@@ -99,6 +101,7 @@ def validate(config: AppConfig, *, data_root: Path | None = None) -> dict[str, A
     counts = {
         "geometry_total": len(data["features"]),
         "annotation_total": len(data["annotations"]),
+        "relation_total": len(data["relations"]),
         "by_layer": data["by_layer"],
         "annotation_kinds": dict(
             sorted(Counter(item.kind for item in data["annotations"]).items())
@@ -163,6 +166,7 @@ def _collect(config: AppConfig, data_root: Path) -> dict[str, Any]:
     layers = load_features(data_root, document)
     features = [feature for items in layers.values() for feature in items]
     annotations = load_annotations(data_root)
+    relations = load_relations(data_root)
     feature_ids = {feature.id for feature in features}
 
     problems: list[str] = []
@@ -173,6 +177,14 @@ def _collect(config: AppConfig, data_root: Path) -> dict[str, Any]:
             problems.append(f"{annotation.id}: geometry_id {annotation.geometry_id} 不存在")
         if annotation.label_mode != "none" and annotation.primary_name is None:
             problems.append(f"{annotation.id}: label_mode={annotation.label_mode} 但缺少主名")
+    problems.extend(
+        validate_relations(
+            relations,
+            kinds=set(config.kinds),
+            annotation_ids={item.id for item in annotations if item.deleted_at is None},
+            feature_ids=feature_ids,
+        )
+    )
     for feature in features:
         problems.extend(validate_geometry(feature))
     if problems:
@@ -198,6 +210,7 @@ def _collect(config: AppConfig, data_root: Path) -> dict[str, Any]:
         "layers": layers,
         "features": features,
         "annotations": annotations,
+        "relations": relations,
         "bounds": bounds,
         "by_layer": {layer.id: len(layers[layer.id]) for layer in document.layers},
         "warnings": [],
@@ -208,6 +221,7 @@ def _write_outputs(config: AppConfig, data: dict[str, Any], out: Path) -> dict[s
     document: WorldDocument = data["document"]
     layers: dict[str, list[GeometryFeature]] = data["layers"]
     annotations: list[Annotation] = data["annotations"]
+    relations: list[Relation] = data["relations"]
 
     unified: list[dict[str, Any]] = []
     for layer in sorted(document.layers, key=lambda item: (item.order, item.id)):
@@ -227,6 +241,30 @@ def _write_outputs(config: AppConfig, data: dict[str, Any], out: Path) -> dict[s
             "annotations": [
                 _export_annotation(config, annotation)
                 for annotation in sorted(annotations, key=lambda item: item.id)
+            ]
+        },
+    )
+    _write_json(
+        out / "relations.json",
+        {
+            "relations": [
+                {
+                    "id": relation.id,
+                    "kind": relation.kind,
+                    "name": relation.name,
+                    "attrs": relation.attrs,
+                    "members": [
+                        {
+                            "member_id": member.member_id,
+                            "role": member.role,
+                            "seq": member.seq,
+                        }
+                        for member in sorted(
+                            relation.members, key=lambda item: (item.seq, item.member_id)
+                        )
+                    ],
+                }
+                for relation in sorted(relations, key=lambda item: item.id)
             ]
         },
     )
@@ -318,9 +356,10 @@ def _input_paths(config: AppConfig, data_root: Path) -> list[Path]:
     paths.extend(data_root / layer.file for layer in document.layers)
     exported = data_root / "annotations.json"
     database = data_root / "annotations.db"
+    # relation 只存于工作库；导出与库只要存在都应进入输入哈希。
     if exported.is_file():
         paths.append(exported)
-    elif database.is_file():
+    if database.is_file():
         paths.append(database)
     return [path for path in paths if path.is_file()]
 

@@ -41,6 +41,7 @@
 | D-019 | 静态导出推迟到 M5 之后 | 已定 | 先保住浏览+搜索+编辑闭环 | MVP 内实现静态导出 |
 | D-020 | UI 中文为主、文案 key 化、不引 i18n 框架 | 已定 | 轻量、AI 可读、保留扩展 | 中英双语框架；硬编码 |
 | D-021 | 跨模块/API 载荷以 ID 为准 | 已定 | 载荷小、单一真源 | 宽表广播 |
+| D-025 | relation 物理删除；审计写 `audit_log` 并纳入逻辑 dump | 已定 | schema 无 `deleted_at`；变更可追溯、可随库备份恢复 | 加软删列/`revision`；审计只写外部日志 |
 
 ## 3. 关键决策详情
 
@@ -143,3 +144,15 @@
   4. 绘制使用 Terra Draw + 官方适配器 `terra-draw-maplibre-gl-adapter@1.5.0`（2026-11-23 更正为 npm 真实包名并接入），不自研适配层。
 - Consequences: 正向——UI 可独立验收、`world/` 与后端零风险、属性与工具在同一视觉区域；负向——刷新即丢草稿，真实持久化与并发/冲突校验要等阶段 B/C，界面须明确标注“未保存”状态。
 - Alternatives: 本分支同时也接临时库写端点（跨前后端，违背“只做 UI”）；属性继续留在右侧面板（用户已明确要求移动）；自研 MapLibre 适配层（需额外 ADR，维护成本高）。
+
+### ADR-025: relation 物理删除，审计写入 audit_log 并纳入 dump
+
+- Status: accepted（2026-12-03）
+- Context: DATA_SPEC §4 的 `relation` 表只有 `id/kind/name/attrs`，**没有** `revision` 与 `deleted_at`；M4 需要线路增删改与可追溯性，且逻辑备份/恢复要能还原变更历史。
+- Decision:
+  1. relation 删除采用**物理删除**（`ON DELETE CASCADE` 清 `relation_member`），不做软删。
+  2. relation 与 annotation 的每次写操作，在**同一事务**内追加一条 `audit_log`（`before`/`after` JSON，`actor` 默认 `local`）。
+  3. `audit_log` 纳入 `db dump/restore` 的逻辑表清单；`schema_version` 升到 2。
+  4. relation 不做乐观锁（无 `revision` 列）：`PATCH` 直接覆盖，不返回 409。
+- Consequences: 正向——不改已定 schema、实现简单、变更可追溯且随库备份；负向——删除无法从 UI 撤销，只能依据 `audit_log` 的 before 快照人工恢复。
+- Alternatives: relation 加 `deleted_at`/`revision`（改已定 schema，需迁移与回填）；审计只写外部日志文件（不随库备份，恢复后丢失）。

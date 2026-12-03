@@ -177,3 +177,30 @@ class WorldDocument(BaseModel):
         if len(files) != len(set(files)):
             raise ValueError(f"layer.file 必须唯一：{files}")
         return self
+
+
+class RelationMember(BaseModel):
+    """relation 的一个成员：stop/platform→annotation.id；section→geo.*；child→子 relation。"""
+
+    member_id: str
+    role: Literal["stop", "platform", "section", "child"]
+    seq: int = Field(ge=0)
+
+
+class Relation(BaseModel):
+    """关系（如地铁/公交线路）：有序成员集合；schema 无 revision/deleted_at，PATCH 直接覆盖。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    kind: str
+    name: str = Field(min_length=1, max_length=200)
+    attrs: dict[str, Any] = Field(default_factory=dict)
+    members: list[RelationMember] = Field(default_factory=list)
+
+    @field_validator("id")
+    @classmethod
+    def _id(cls, value: str) -> str:
+        if not REL_ID_RE.match(value):
+            raise ValueError("relation ID 必须形如 rel.<kind>.<slug>（只含小写字母/数字/下划线）")
+        return value
